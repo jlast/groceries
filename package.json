@@ -9,7 +9,8 @@
     "start": "next start",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "jumbo:login": "bash scripts/jumbo-login.sh"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.27.1",

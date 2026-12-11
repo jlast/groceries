@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 : "${AppSecretArn:?Missing app secret ARN}" "${OriginSecretArn:?Missing origin secret ARN}"
-: "${AWS_REGION:?Missing AWS region}" "${APP_IMAGE:?Missing app image}"
+: "${AWS_REGION:?Missing AWS region}" "${APP_IMAGE:?Missing app image}" "${JUMBO_IMAGE:?Missing MCP image}"
 
 for ((attempt = 0; attempt < 120; attempt++)); do
   if [ -f /var/lib/weektable-ready ]; then break; fi
@@ -10,6 +10,8 @@ for ((attempt = 0; attempt < 120; attempt++)); do
 done
 test -f /var/lib/weektable-ready
 mountpoint -q /srv/weektable
+exec 9>/srv/weektable/deploy.lock
+flock -w 120 9
 
 # Retrieve credentials using the instance role. Values never enter SSM command arguments.
 aws secretsmanager get-secret-value --region "$AWS_REGION" --secret-id "$AppSecretArn" \
@@ -23,15 +25,23 @@ base = Path('/srv/weektable')
 settings = json.loads((base / 'settings.json').read_text())
 if len(settings.get('AUTH_SECRET', '')) < 32 or not settings.get('HOUSEHOLD_INVITE_CODE'):
     raise SystemExit('Missing production authentication settings.')
-settings.update(NODE_ENV='production', DATABASE_PATH='/app/data/weektable.sqlite')
+if len(settings.get('JUMBO_MCP_TOKEN', '')) < 32:
+    raise SystemExit('Missing MCP authentication token.')
+settings.update(NODE_ENV='production', DATABASE_PATH='/app/data/weektable.sqlite',
+                JUMBO_MCP_URL='http://weektable-jumbo:3000/mcp')
 with (base / 'runtime.env').open('w') as target:
     for name in ('AUTH_SECRET', 'HOUSEHOLD_INVITE_CODE', 'OPENAI_API_KEY', 'OPENAI_MODEL',
-                 'AI_MONTHLY_INPUT_TOKENS', 'AI_MONTHLY_OUTPUT_TOKENS', 'NODE_ENV', 'DATABASE_PATH'):
+                 'AI_MONTHLY_INPUT_TOKENS', 'AI_MONTHLY_OUTPUT_TOKENS', 'NODE_ENV', 'DATABASE_PATH',
+                 'JUMBO_MCP_URL', 'JUMBO_MCP_TOKEN'):
         if name in settings:
             value = str(settings[name])
             if '\n' in value or '\r' in value:
                 raise SystemExit(f'{name} must be a single line.')
             target.write(f'{name}={value}\n')
+with (base / 'jumbo.env').open('w') as target:
+    target.write(f"MCP_HTTP_AUTH_TOKEN={settings['JUMBO_MCP_TOKEN']}\n")
+    target.write('JUMBO_TOKENS_FILE=/data/tokens.json\n')
+    target.write('MCP_HTTP_ALLOWED_HOSTS=weektable-jumbo:3000,localhost:3000,127.0.0.1:3000\n')
 origin = (base / 'origin-key').read_text().strip()
 with (base / 'proxy.env').open('w') as target:
     target.write(f'ORIGIN_VERIFY={origin}\n')
@@ -64,8 +74,32 @@ REGISTRY="${APP_IMAGE%%/*}"
 aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$REGISTRY"
 trap 'docker logout "$REGISTRY" >/dev/null 2>&1 || true' EXIT
 docker pull "$APP_IMAGE"
+docker pull "$JUMBO_IMAGE"
 docker pull caddy:2-alpine
 docker network inspect weektable >/dev/null 2>&1 || docker network create weektable
+mkdir -p /srv/weektable/jumbo
+chown 1000:1000 /srv/weektable/jumbo
+chmod 700 /srv/weektable/jumbo
+# Stop the single token owner before restarting it against the same persistent directory.
+if docker container inspect weektable-jumbo >/dev/null 2>&1; then
+  docker stop --time 60 weektable-jumbo
+  docker rm weektable-jumbo
+fi
+docker run -d --name weektable-jumbo --restart unless-stopped --init \
+  --network weektable --env-file /srv/weektable/jumbo.env \
+  --mount type=bind,source=/srv/weektable/jumbo,target=/data \
+  --log-opt max-size=10m --log-opt max-file=3 "$JUMBO_IMAGE"
+JUMBO_HEALTHY=false
+for ((attempt = 0; attempt < 30; attempt++)); do
+  STATUS=$(docker inspect --format '{{.State.Health.Status}}' weektable-jumbo)
+  if [ "$STATUS" = healthy ]; then JUMBO_HEALTHY=true; break; fi
+  if [ "$STATUS" = unhealthy ]; then break; fi
+  sleep 3
+done
+if [ "$JUMBO_HEALTHY" != true ]; then
+  echo 'Jumbo MCP did not start. Inspect the weektable-jumbo container logs through Session Manager.' >&2
+  exit 1
+fi
 PREVIOUS_IMAGE=$(docker inspect --format '{{.Config.Image}}' weektable-app 2>/dev/null || true)
 
 start_app() {

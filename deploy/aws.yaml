@@ -70,6 +70,16 @@ Resources:
       LifecyclePolicy:
         LifecyclePolicyText: >-
           {"rules":[{"rulePriority":1,"description":"Keep 20 release images","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":20},"action":{"type":"expire"}}]}
+  JumboRepository:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      LifecyclePolicy:
+        LifecyclePolicyText: >-
+          {"rules":[{"rulePriority":1,"description":"Keep 20 MCP images","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":20},"action":{"type":"expire"}}]}
   AppSecret:
     Type: AWS::SecretsManager::Secret
     DeletionPolicy: Retain
@@ -113,7 +123,7 @@ Resources:
                 Resource: '*'
               - Effect: Allow
                 Action: [ecr:BatchCheckLayerAvailability, ecr:GetDownloadUrlForLayer, ecr:BatchGetImage]
-                Resource: !GetAtt Repository.Arn
+                Resource: [!GetAtt Repository.Arn, !GetAtt JumboRepository.Arn]
   ServerProfile:
     Type: AWS::IAM::InstanceProfile
     Properties:
@@ -238,6 +248,8 @@ Outputs:
     Value: !Ref Server
   RepositoryUri:
     Value: !GetAtt Repository.RepositoryUri
+  JumboRepositoryUri:
+    Value: !GetAtt JumboRepository.RepositoryUri
   AppSecretArn:
     Value: !Ref AppSecret
   OriginSecretArn:

@@ -95,7 +95,7 @@ Before enabling order submission, implement a durable approval record bound to t
 
 ## Deploy to AWS through GitHub (no domain needed)
 
-The **Deploy to AWS** workflow runs automatically on pushes to `main` and can also be started manually. It creates and updates a CloudFormation stack in the sandbox account. It uses GitHub OIDC, ECR, one `t3.small` EC2 server, an encrypted 10 GB EBS data disk, Secrets Manager, Systems Manager and CloudFront. CloudFront provides an HTTPS `*.cloudfront.net` address. AWS charges for these resources while they exist, including the server, disks, public IPv4 address and secrets.
+The **Deploy to AWS** workflow runs automatically on pushes to `main` and can also be started manually. It creates and updates a CloudFormation stack in the sandbox account. It uses GitHub OIDC, ECR repositories for the app and Jumbo MCP, one `t3.small` EC2 server, an encrypted 10 GB EBS data disk, Secrets Manager, Systems Manager and CloudFront. CloudFront provides an HTTPS `*.cloudfront.net` address. AWS charges for these resources while they exist, including the server, disks, public IPv4 address and secrets.
 
 ### One-time GitHub setup
 
@@ -110,7 +110,7 @@ In **Settings → Environments → production**, add:
 
 Restrict this environment's deployment branches to **main**. The AWS role's OIDC trust must require audience `sts.amazonaws.com` and subject `repo:jlast@1931260/groceries@1492311374:environment:production`. GitHub includes the owner and repository IDs in this repository's actual OIDC subject; use the complete value shown by the workflow's identity check. The workflow also rejects other branches and AWS accounts. The role currently uses the sandbox's `AdministratorAccess` policy so it can provision the infrastructure. No AWS access key or SSH key is needed.
 
-The production `AUTH_SECRET` is generated automatically and stays in AWS Secrets Manager. The local `.env.local` file and local SQLite data are not uploaded. The deployed website starts with a new household database. Changing the invite code does not remove existing members.
+The production `AUTH_SECRET` and private `JUMBO_MCP_TOKEN` are generated automatically and stay in AWS Secrets Manager. The latter authenticates the app to the MCP, not to Jumbo itself. The local `.env.local` file and local SQLite data are not uploaded. The deployed website starts with a new household database. Changing the invite code does not remove existing members.
 
 ### Run a deployment
 
@@ -122,7 +122,7 @@ The production `AUTH_SECRET` is generated automatically and stays in AWS Secrets
 
 Deployments run type checks and tests, build a commit-tagged image, and deploy using SSM. The server reads its application credentials using an EC2 role. No SSH port is opened. CloudFront forwards viewer Host, Origin and cookies, disables caching, and adds a secret origin header. The origin only accepts HTTP from CloudFront's managed network range and validates that header. The connection from the browser to CloudFront uses HTTPS; the CloudFront-to-origin connection uses HTTP.
 
-Each deployment keeps the existing database at `/srv/weektable/db/weektable.sqlite` on the separate EBS disk. App health is checked before completion; a failed app health check restarts the previous image if available. Deployments briefly interrupt requests while containers restart. `checks.yml` separately verifies the authenticated desktop/mobile browser journey.
+Each deployment keeps the existing database at `/srv/weektable/db/weektable.sqlite` and the rotating Jumbo session at `/srv/weektable/jumbo/tokens.json` on the separate EBS disk. The MCP container is private to the Docker network and has no published port. Its transport health is checked before restarting the app; no live Jumbo account call happens during deployment. App health is checked before completion; a failed app health check restarts the previous image if available. Deployments briefly interrupt requests while containers restart. `checks.yml` separately verifies the authenticated desktop/mobile browser journey and offline session-import behavior.
 
 ### Manage the installation
 
@@ -133,9 +133,34 @@ Each deployment keeps the existing database at `/srv/weektable/db/weektable.sqli
 - **Settings:** edit the app secret identified by CloudFormation's `AppSecretArn` output. It supports `OPENAI_MODEL`, `AI_MONTHLY_INPUT_TOKENS`, and `AI_MONTHLY_OUTPUT_TOKENS` in addition to the credentials. Run the workflow to apply settings. Nonempty GitHub secrets overwrite their corresponding settings; leaving the optional API key empty preserves an existing AWS value. Remove the key directly in Secrets Manager to disable chat.
 - **Backups:** snapshot the data volume after stopping `weektable-app`, or use SQLite's online backup API. Copying only a live `.sqlite` file can lose WAL data. A persistent volume is not itself a backup.
 - **Rollback:** rerun a known good commit's deployment workflow. The ECR repository keeps the latest 20 images. Database schema changes must remain compatible with the earlier app or have a separate restore plan.
-- **Teardown:** deleting `groceries-production` removes the server and CloudFront, but deliberately retains the database volume, app secret and ECR repository. Those retained resources continue to incur storage charges until deleted. Recreating the stack creates new storage; restoring retained data is a separate step.
+- **Teardown:** deleting `groceries-production` removes the server and CloudFront, but deliberately retains the data volume, app secret and both ECR repositories. Those retained resources continue to incur storage charges until deleted. Recreating the stack creates new storage; restoring retained data is a separate step.
 
-This workflow deploys the meal planner and optional OpenAI chat. The optional Jumbo MCP still needs its separate authenticated setup; it is not provisioned by this stack.
+### Connect your Jumbo account on AWS
+
+The workflow builds the MCP from pinned upstream commit `7913bad2725b35b4c427425cce630102bc4bcb64` and runs it as `weektable-jumbo`. A successful transport connection does not yet mean your Jumbo account is signed in.
+
+1. Wait for the deployment including Jumbo MCP to finish.
+2. In your local project terminal, run:
+
+   ```sh
+   nvm use 24
+   npm run jumbo:login
+   ```
+
+   This installs the pinned login CLI under the ignored `data/jumbo-login/` directory, opens the Jumbo login in your browser and saves the session under `data/jumbo-local/`. Sign in yourself. On macOS, the resulting refresh token is copied to your clipboard. If no supported browser is installed, install Chrome or run the checkout's Playwright browser installer before retrying. Do not start a local MCP or refresh the same session after moving it to AWS.
+3. In the AWS sandbox console, open **EC2 → Instances → groceries-production → Connect → Session Manager → Connect**. Select the same region as `AWS_REGION`.
+4. Run:
+
+   ```sh
+   sudo python3 /srv/weektable/connect-jumbo.py
+   ```
+
+5. Paste the copied session key into the hidden prompt and press Enter. It will not be echoed. The helper also accepts the complete `JUMBO_REFRESH_TOKEN=...` line from the login output. Do not pass the key as a shell argument or paste it into GitHub/chat.
+6. Reload the website, open **Boodschappenlijst → Huidig winkelmandje bekijken** to verify the live Jumbo login. Try product search next. Sending the shopping list is a separate explicit action.
+
+The helper stops the MCP before atomically installing the new session, then restarts the same container. It shares a lock with deployments and rejects replay of an already imported bootstrap token, preserving any later rotated session. Regular deployments never import old login credentials and do not replace the token file. No Jumbo login secret is needed in GitHub.
+
+If Jumbo reports `invalid_grant` or the session is revoked, repeat the local login to obtain a **new** session key and rerun the helper. If a deployment is in progress, wait for it to complete before connecting. The login helper only stores the session; the website's live basket read confirms whether Jumbo accepts it. The app can search products, read the basket and send items to the shopping list; basket writes, delivery reservation and checkout are not provided by the pinned MCP.
 
 ## Manual Docker hosting with your own domain
 

@@ -22,9 +22,11 @@ else:
 
 exports = "\n".join(
     f"export {name}={shlex.quote(os.environ[name])}"
-    for name in ("AWS_REGION", "APP_IMAGE", "AppSecretArn", "OriginSecretArn")
+    for name in ("AWS_REGION", "APP_IMAGE", "JUMBO_IMAGE", "AppSecretArn", "OriginSecretArn")
 )
 script = exports + "\n" + Path("deploy/ec2-deploy.sh").read_text()
+helper = shlex.quote(Path("deploy/jumbo-connect.py").read_text())
+script += f"\nprintf %s {helper} > /srv/weektable/connect-jumbo.py\nchmod 700 /srv/weektable/connect-jumbo.py\n"
 result = aws(
     "ssm", "send-command", "--instance-ids", instance,
     "--document-name", "AWS-RunShellScript", "--comment", "Deploy Weektable",

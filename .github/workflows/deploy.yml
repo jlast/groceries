@@ -70,8 +70,15 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - name: Test Jumbo session import
+        run: python3 -m unittest discover -s deploy -p 'test_*.py' -v
       - name: Build the production image
         run: docker build --platform linux/amd64 -t "weektable-build:$GITHUB_SHA" .
+      - name: Build the pinned Jumbo MCP image
+        run: |
+          docker build --platform linux/amd64 --file - --tag "jumbo-build:$GITHUB_SHA" \
+            'https://github.com/Robert-SD/jumbo-mcp.git#7913bad2725b35b4c427425cce630102bc4bcb64' \
+            < deploy/jumbo.Dockerfile
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
@@ -114,9 +121,11 @@ jobs:
             --query SecretString --output text > /tmp/app-secret.json
           chmod 600 /tmp/app-secret.json
           python3 - <<'PY'
-          import json, os
+          import json, os, secrets
           path = '/tmp/app-secret.json'
           data = json.load(open(path))
+          if not data.get('JUMBO_MCP_TOKEN'):
+              data['JUMBO_MCP_TOKEN'] = secrets.token_hex(32)
           for name in ('HOUSEHOLD_INVITE_CODE', 'OPENAI_API_KEY'):
               value = os.environ.get(name, '')
               if '\n' in value or '\r' in value:
@@ -136,14 +145,21 @@ jobs:
           docker tag "weektable-build:$GITHUB_SHA" "$APP_IMAGE"
           docker push "$APP_IMAGE"
           echo "APP_IMAGE=$APP_IMAGE" >> "$GITHUB_ENV"
+          JUMBO_IMAGE="$JumboRepositoryUri:$GITHUB_SHA"
+          docker tag "jumbo-build:$GITHUB_SHA" "$JUMBO_IMAGE"
+          docker push "$JUMBO_IMAGE"
+          echo "JUMBO_IMAGE=$JUMBO_IMAGE" >> "$GITHUB_ENV"
       - name: Deploy through AWS Systems Manager
         run: python3 deploy/run-deploy.py
       - name: Verify the public HTTPS endpoint
         run: |
           curl --fail --silent --show-error --retry 12 --retry-all-errors \
             --retry-delay 10 --max-time 30 "$SiteUrl/api/health"
-          echo "### Website: $SiteUrl" >> "$GITHUB_STEP_SUMMARY"
-          echo "Image: \`$APP_IMAGE\`" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### Website: $SiteUrl"
+            echo "Image: \`$APP_IMAGE\`"
+            echo 'Jumbo koppelen: open EC2 → Connect → Session Manager en voer uit: sudo python3 /srv/weektable/connect-jumbo.py'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Remove temporary settings
         if: always()
         run: rm -f /tmp/app-secret.json /tmp/stack-outputs.json
