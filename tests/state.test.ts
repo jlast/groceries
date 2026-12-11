@@ -73,6 +73,44 @@ test("invalid AI changes do not partially modify state and checkout calls are re
   await assert.rejects(chat("test-member", "Submit my order", "2026-12-14", before.revision));
   assert.deepEqual(readState(), before);
 });
+test("AI saves a Dutch lentil soup recipe with canonical units and requests strict tool arguments", async () => {
+  const before = readState();
+  globalThis.fetch = async (_url, init) => {
+    const request = JSON.parse(String(init?.body));
+    assert.ok(request.tools.every((tool: { function: { strict?: boolean } }) => tool.function.strict === true));
+    return Response.json({ usage: { prompt_tokens: 20, completion_tokens: 20 }, choices: [{ message: { tool_calls: [{ function: { name: "save_recipe", arguments: JSON.stringify({
+      title: "Snelle linzensoep", meal: "dinner", servings: 4, minutes: 25,
+      ingredients: [
+        { name: "Rode linzen", amount: 300, unit: "gram" },
+        { name: "Bouillon", amount: 1200, unit: "ml" },
+        { name: "Ui", amount: 1, unit: "stuks" },
+        { name: "Olijfolie", amount: 2, unit: "el" },
+        { name: "Komijn", amount: 1, unit: " TL " },
+      ], instructions: "Fruit de ui, voeg de overige ingrediënten toe en laat de soep gaar koken.", tags: ["Snel"],
+    }) } }] } }] });
+  };
+  const result = await chat("test-member", "Maak een snel recept voor linzensoep voor vier personen.", "2026-12-14", before.revision);
+  assert.ok(result.changed);
+  const recipe = readState().recipes.find(r => r.title === "Snelle linzensoep")!;
+  assert.equal(recipe.servings, 4);
+  assert.deepEqual(recipe.ingredients.map(i => [i.amount, i.unit]), [[300, "g"], [1200, "ml"], [1, "pcs"], [2, "tbsp"], [1, "tsp"]]);
+});
+test("AI shopping additions also accept Dutch unit names", async () => {
+  const before = readState();
+  globalThis.fetch = async () => Response.json({ usage: { prompt_tokens: 20, completion_tokens: 20 }, choices: [{ message: { tool_calls: [{ function: { name: "add_shopping_item", arguments: JSON.stringify({ name: "Melk", amount: 1.5, unit: "liter" }) } }] } }] });
+  await chat("test-member", "Voeg anderhalve liter melk toe", "2026-12-14", before.revision);
+  const milk = readState().manualItems.find(i => i.name === "Melk")!;
+  assert.equal(milk.unit, "l"); assert.equal(milk.amount, 1.5);
+});
+test("ambiguous AI units are rejected without saving any of the proposed changes", async () => {
+  const before = readState();
+  globalThis.fetch = async () => Response.json({ usage: { prompt_tokens: 20, completion_tokens: 20 }, choices: [{ message: { tool_calls: [
+    { function: { name: "add_shopping_item", arguments: JSON.stringify({ name: "Munt", amount: 2, unit: "stuks" }) } },
+    { function: { name: "save_recipe", arguments: JSON.stringify({ title: "Ongeldige soep", meal: "dinner", servings: 4, minutes: 20, ingredients: [{ name: "Tomaten", amount: 1, unit: "blik" }], instructions: "Koken.", tags: [] }) } },
+  ] } }] });
+  await assert.rejects(chat("test-member", "Maak soep en voeg munt toe", "2026-12-14", before.revision), error => error instanceof Error && error.message.includes("unit"));
+  assert.deepEqual(readState(), before);
+});
 test("AI allowance prevents a request before contacting the provider", async () => {
   process.env.AI_MONTHLY_INPUT_TOKENS = "1";
   let called = false; globalThis.fetch = async () => { called = true; return Response.json({}); };

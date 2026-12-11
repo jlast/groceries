@@ -2,6 +2,24 @@ import { z } from "zod";
 import { db, readState, updateState, newId, addMessage, messages } from "./db";
 import { ingredientSchema, mealSchema, recipeSchema } from "./schema";
 import { mealLabels, numberLabel, unitLabels } from "./locale";
+import type { Ingredient } from "./schema";
+
+const unitAliases: Record<string, Ingredient["unit"]> = {
+  gr: "g", gram: "g", grammen: "g", grams: "g",
+  kilogram: "kg", kilogrammen: "kg", kilograms: "kg", kilo: "kg",
+  milliliter: "ml", milliliters: "ml", millilitre: "ml", millilitres: "ml",
+  liter: "l", liters: "l", litre: "l", litres: "l",
+  st: "pcs", stuk: "pcs", stuks: "pcs", piece: "pcs", pieces: "pcs",
+  tl: "tsp", theelepel: "tsp", theelepels: "tsp", teaspoon: "tsp", teaspoons: "tsp",
+  el: "tbsp", eetlepel: "tbsp", eetlepels: "tbsp", tablespoon: "tbsp", tablespoons: "tbsp",
+};
+function normalizeAiIngredient(value: unknown): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const ingredient = value as Record<string, unknown>;
+  if (typeof ingredient.unit !== "string") return value;
+  const unit = ingredient.unit.trim().toLowerCase().replace(/\.$/, "");
+  return { ...ingredient, unit: unitAliases[unit] ?? unit };
+}
 
 const ingredientJson = { type: "object", properties: { name: { type: "string" }, amount: { type: "number" }, unit: { type: "string", enum: ["g", "kg", "ml", "l", "pcs", "tsp", "tbsp"] } }, required: ["name", "amount", "unit"], additionalProperties: false };
 const tools = [
@@ -9,7 +27,7 @@ const tools = [
   { type: "function", function: { name: "save_recipe", description: "Create a recipe when the user asks to create or save one. All quantities are for the specified recipe servings.", parameters: { type: "object", properties: { title: { type: "string" }, meal: { type: "string", enum: ["breakfast", "lunch", "dinner", "snack"] }, servings: { type: "integer" }, minutes: { type: "integer" }, ingredients: { type: "array", items: ingredientJson }, instructions: { type: "string" }, tags: { type: "array", items: { type: "string" } } }, required: ["title", "meal", "servings", "minutes", "ingredients", "instructions", "tags"], additionalProperties: false } } },
   { type: "function", function: { name: "plan_meal", description: "Schedule an existing recipe in a specific meal slot. Replaces that date and slot only. Use recipe IDs from the provided context.", parameters: { type: "object", properties: { date: { type: "string", description: "YYYY-MM-DD" }, slot: { type: "string", enum: ["breakfast", "lunch", "dinner", "snack"] }, recipeId: { type: "string" }, servings: { type: "integer" } }, required: ["date", "slot", "recipeId", "servings"], additionalProperties: false } } },
   { type: "function", function: { name: "plan_week", description: "Schedule up to 28 meals using existing recipe IDs for a whole week. Replaces only the specified date and meal slots. Do not invent recipes.", parameters: { type: "object", properties: { meals: { type: "array", maxItems: 28, items: { type: "object", properties: { date: { type: "string" }, slot: { type: "string", enum: ["breakfast", "lunch", "dinner", "snack"] }, recipeId: { type: "string" }, servings: { type: "integer" } }, required: ["date", "slot", "recipeId", "servings"], additionalProperties: false } } }, required: ["meals"], additionalProperties: false } } },
-];
+].map(tool => ({ ...tool, function: { ...tool.function, strict: true } }));
 
 export async function chat(memberId: string, text: string, week: string, revision: number) {
   if (!process.env.OPENAI_API_KEY) throw new Error("Chat heeft een API-sleutel nodig. Voeg OPENAI_API_KEY toe aan de serveromgeving; de planner, recepten en boodschappenlijst werken ook zonder.");
@@ -53,7 +71,15 @@ export async function chat(memberId: string, text: string, week: string, revisio
   if (!message) throw new Error("De AI gaf een leeg antwoord. Er is niets gewijzigd in je huishouden.");
   const calls = z.array(z.object({ function: z.object({ name: z.enum(["add_shopping_item", "save_recipe", "plan_meal", "plan_week"]), arguments: z.string() }) })).max(5).parse(message.tool_calls || []);
   // Validate ALL proposed changes before applying any; stale revisions abort the entire turn.
-  const changes = calls.map(call => ({ name: call.function.name, args: JSON.parse(call.function.arguments) }));
+  const changes = calls.map(call => {
+    let args: unknown = JSON.parse(call.function.arguments);
+    if (call.function.name === "add_shopping_item") args = normalizeAiIngredient(args);
+    if (call.function.name === "save_recipe" && args && typeof args === "object" && !Array.isArray(args)) {
+      const recipe = args as Record<string, unknown>;
+      if (Array.isArray(recipe.ingredients)) args = { ...recipe, ingredients: recipe.ingredients.map(normalizeAiIngredient) };
+    }
+    return { name: call.function.name, args };
+  });
   const summaries: string[] = [];
   if (changes.length) updateState(revision, next => {
     for (const change of changes) {
