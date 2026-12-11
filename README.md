@@ -95,7 +95,7 @@ Before enabling order submission, implement a durable approval record bound to t
 
 ## Deploy to AWS through GitHub (no domain needed)
 
-The manual **Deploy to AWS** workflow creates and updates a CloudFormation stack in the sandbox account. It uses GitHub OIDC, ECR, one `t3.small` EC2 server, an encrypted 10 GB EBS data disk, Secrets Manager, Systems Manager and CloudFront. CloudFront provides an HTTPS `*.cloudfront.net` address. AWS charges for these resources while they exist, including the server, disks, public IPv4 address and secrets.
+The **Deploy to AWS** workflow runs automatically on pushes to `main` and can also be started manually. It creates and updates a CloudFormation stack in the sandbox account. It uses GitHub OIDC, ECR, one `t3.small` EC2 server, an encrypted 10 GB EBS data disk, Secrets Manager, Systems Manager and CloudFront. CloudFront provides an HTTPS `*.cloudfront.net` address. AWS charges for these resources while they exist, including the server, disks, public IPv4 address and secrets.
 
 ### One-time GitHub setup
 
@@ -115,7 +115,7 @@ The production `AUTH_SECRET` is generated automatically and stays in AWS Secrets
 ### Run a deployment
 
 1. Commit and push the project to `jlast/groceries` on `main`.
-2. Open **Actions → Deploy to AWS → Run workflow → main**.
+2. The push automatically starts **Actions → Deploy to AWS**. To redeploy manually, choose **Run workflow → main**. A running deployment finishes before the next one starts.
 3. Allow roughly 10–20 minutes for the first run, including CloudFront setup.
 4. Open the website link in the successful workflow run's **Summary**. The same address is available under **CloudFormation → groceries-production → Outputs → SiteUrl**.
 5. Create your household account using the `HOUSEHOLD_INVITE_CODE` set in GitHub.
