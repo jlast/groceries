@@ -32,6 +32,37 @@ jobs:
           test -n "$AWS_ROLE_ARN" || { echo 'Set production variable AWS_ROLE_ARN.'; exit 1; }
           test -n "$HOUSEHOLD_INVITE_CODE" || { echo 'Set production secret HOUSEHOLD_INVITE_CODE.'; exit 1; }
           test "$GITHUB_REF" = refs/heads/main || { echo 'Deploy from main only.'; exit 1; }
+      - name: Check AWS role and GitHub OIDC identity
+        env:
+          AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, re
+          from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+          from urllib.request import Request, urlopen
+
+          role = os.environ['AWS_ROLE_ARN']
+          print(f'AWS role: {role}', flush=True)
+          if not re.fullmatch(r'arn:aws:iam::006123894409:role/[A-Za-z0-9_+=,.@/\-]+', role):
+              raise SystemExit('AWS_ROLE_ARN must be the exact role ARN from the keukenassistent account.')
+          parts = urlsplit(os.environ['ACTIONS_ID_TOKEN_REQUEST_URL'])
+          query = dict(parse_qsl(parts.query))
+          query['audience'] = 'sts.amazonaws.com'
+          url = urlunsplit(parts._replace(query=urlencode(query)))
+          request = Request(url, headers={
+              'Authorization': 'Bearer ' + os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN']
+          })
+          with urlopen(request, timeout=30) as response:
+              token = json.load(response)['value']
+          # Decode only for diagnostics; AWS performs signature validation.
+          encoded = token.split('.')[1]
+          claims = json.loads(base64.urlsafe_b64decode(encoded + '=' * (-len(encoded) % 4)))
+          for name in ('iss', 'aud', 'sub', 'repository', 'ref', 'environment'):
+              if name in claims:
+                  print(f'{name}: {claims[name]}', flush=True)
+          if claims.get('sub') != 'repo:jlast/groceries:environment:production':
+              raise SystemExit('The actual OIDC subject differs from the AWS trust policy. Compare the sub value above.')
+          PY
       - uses: actions/setup-node@v4
         with:
           node-version: 24
