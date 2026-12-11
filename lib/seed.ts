@@ -1,0 +1,11 @@
+import type { Recipe, Settings } from "./schema";
+export const defaultSettings: Settings = {
+  name: "Our household", people: 2, budget: 120, preferences: "", timezone: "Europe/Amsterdam",
+  preparationDay: 4, preparationTime: "18:00", deliveryDay: 6, deliveryWindow: "Morning", automationEnabled: false, essentials: [],
+};
+export const starterRecipes: Recipe[] = [
+  { id: "overnight-oats", title: "Blueberry overnight oats", meal: "breakfast", servings: 2, minutes: 5, tags: ["Vegetarian", "Make ahead"], ingredients: [{ name: "Rolled oats", amount: 100, unit: "g" }, { name: "Milk", amount: 250, unit: "ml" }, { name: "Blueberries", amount: 100, unit: "g" }], instructions: "Mix oats and milk in two jars. Refrigerate overnight. Top with blueberries before serving." },
+  { id: "chickpea-wraps", title: "Crunchy chickpea wraps", meal: "lunch", servings: 2, minutes: 15, tags: ["Vegetarian", "Quick"], ingredients: [{ name: "Chickpeas", amount: 240, unit: "g" }, { name: "Tortilla wraps", amount: 2, unit: "pcs" }, { name: "Cucumber", amount: 0.5, unit: "pcs" }, { name: "Greek yoghurt", amount: 80, unit: "g" }], instructions: "Drain and mash the chickpeas with yoghurt. Dice cucumber, season to taste, and divide everything between the wraps." },
+  { id: "lemon-pasta", title: "Lemon & spinach pasta", meal: "dinner", servings: 2, minutes: 25, tags: ["Vegetarian", "Family favourite"], ingredients: [{ name: "Pasta", amount: 180, unit: "g" }, { name: "Spinach", amount: 200, unit: "g" }, { name: "Lemon", amount: 1, unit: "pcs" }, { name: "Crème fraîche", amount: 100, unit: "g" }], instructions: "Cook pasta, reserving a cup of the water. Wilt the spinach in a pan. Stir in crème fraîche, lemon zest and juice. Toss with pasta and loosen with cooking water. Season to taste." },
+  { id: "traybake", title: "Roasted vegetable traybake", meal: "dinner", servings: 2, minutes: 40, tags: ["Vegan", "One tray"], ingredients: [{ name: "Potatoes", amount: 500, unit: "g" }, { name: "Carrots", amount: 300, unit: "g" }, { name: "Chickpeas", amount: 240, unit: "g" }, { name: "Olive oil", amount: 2, unit: "tbsp" }], instructions: "Heat oven to 200°C. Chop potatoes and carrots. Toss with drained chickpeas, oil and your preferred seasoning. Roast for 30–35 minutes until tender, turning halfway." },
+];

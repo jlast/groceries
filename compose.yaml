@@ -1,0 +1,56 @@
+services:
+  app:
+    image: ${APP_IMAGE:-weektable:local}
+    build: .
+    restart: unless-stopped
+    init: true
+    env_file: .env
+    environment:
+      DATABASE_PATH: /app/data/weektable.sqlite
+      NODE_ENV: production
+      JUMBO_MCP_URL: ${JUMBO_MCP_URL:-}
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - household-data:/app/data
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  proxy:
+    image: caddy:2-alpine
+    profiles: [production]
+    restart: unless-stopped
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+
+  jumbo:
+    profiles: [jumbo]
+    build:
+      context: https://github.com/Robert-SD/jumbo-mcp.git#7913bad2725b35b4c427425cce630102bc4bcb64
+    restart: unless-stopped
+    init: true
+    command: ["http", "--host", "0.0.0.0", "--port", "3000", "--path", "/mcp"]
+    environment:
+      JUMBO_TOKENS_FILE: /data/tokens.json
+      MCP_HTTP_AUTH_TOKEN: ${JUMBO_MCP_TOKEN:?Set JUMBO_MCP_TOKEN in .env}
+      MCP_HTTP_ALLOWED_HOSTS: jumbo:3000,localhost:3000
+    volumes:
+      - ./data/jumbo:/data
+    # Private Docker network only. Do not publish this port.
+
+volumes:
+  household-data:
+  caddy-data:
+  caddy-config:

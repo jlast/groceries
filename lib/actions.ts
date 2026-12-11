@@ -1,0 +1,49 @@
+import { z } from "zod";
+import { ingredientSchema, mealSchema, recipeSchema, settingsSchema } from "./schema";
+import { newId, updateState } from "./db";
+
+export const actionSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("settings"), settings: settingsSchema }),
+  z.object({ type: z.literal("recipe"), recipe: recipeSchema }),
+  z.object({ type: z.literal("deleteRecipe"), id: z.string() }),
+  z.object({ type: z.literal("meal"), meal: mealSchema }),
+  z.object({ type: z.literal("deleteMeal"), id: z.string() }),
+  z.object({ type: z.literal("manualItem"), item: ingredientSchema }),
+  z.object({ type: z.literal("deleteItem"), id: z.string() }),
+  z.object({ type: z.literal("checkItem"), id: z.string(), week: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), completed: z.boolean() }),
+  z.object({ type: z.literal("pantry"), item: ingredientSchema }),
+  z.object({ type: z.literal("deletePantry"), id: z.string() }),
+  z.object({ type: z.literal("prepare"), week: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }),
+]);
+export type Action = z.infer<typeof actionSchema>;
+export function applyAction(revision: number, rawAction: unknown) {
+  const action = actionSchema.parse(rawAction);
+  return updateState(revision, state => {
+    switch (action.type) {
+      case "settings": state.settings = action.settings; break;
+      case "recipe": {
+        const recipe = { ...action.recipe, id: action.recipe.id || newId() };
+        if (action.recipe.id && !state.recipes.some(r => r.id === recipe.id)) throw new Error("Recipe no longer exists.");
+        state.recipes = [...state.recipes.filter(r => r.id !== recipe.id), recipe]; break;
+      }
+      case "deleteRecipe": {
+        if (state.meals.some(m => m.recipeId === action.id)) throw new Error("Remove this recipe from the meal plan before deleting it.");
+        state.recipes = state.recipes.filter(r => r.id !== action.id); break;
+      }
+      case "meal": {
+        if (!state.recipes.some(r => r.id === action.meal.recipeId)) throw new Error("Choose an existing recipe.");
+        const meal = { ...action.meal, id: action.meal.id || newId() };
+        state.meals = [...state.meals.filter(m => m.id !== meal.id && !(m.date === meal.date && m.slot === meal.slot)), meal]; break;
+      }
+      case "deleteMeal": state.meals = state.meals.filter(m => m.id !== action.id); break;
+      case "manualItem": state.manualItems.push({ ...action.item, id: newId(), manual: true, completed: false, sources: ["Household addition"] }); break;
+      case "deleteItem": state.manualItems = state.manualItems.filter(i => i.id !== action.id); break;
+      case "checkItem": state.checked[`${action.week}|${action.id}`] = action.completed; break;
+      case "pantry": state.pantry.push({ ...action.item, id: newId() }); break;
+      case "deletePantry": state.pantry = state.pantry.filter(i => i.id !== action.id); break;
+      case "prepare": state.lastPreparation = { at: new Date().toISOString(), week: action.week, source: "manual" }; break;
+    }
+    // A material edit makes any previous preparation stale. No order approval is inferred.
+    if (!["prepare", "checkItem"].includes(action.type)) state.lastPreparation = null;
+  });
+}

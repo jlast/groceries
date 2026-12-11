@@ -1,0 +1,22 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { requireMember } from "@/lib/auth";
+import { db, readState, messages } from "@/lib/db";
+import { apiError, checkOrigin, readJson } from "@/lib/http";
+import { actionSchema, applyAction } from "@/lib/actions";
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export async function GET() {
+  try {
+    const member = await requireMember();
+    const usage = db().prepare("SELECT input,output FROM usage WHERE month=?").get(new Date().toISOString().slice(0, 7)) ?? { input: 0, output: 0 };
+    return NextResponse.json({ ...readState(), member, members: db().prepare("SELECT id,name FROM members").all(), messages: messages(member.id), aiConfigured: !!process.env.OPENAI_API_KEY, aiModel: process.env.OPENAI_MODEL || "gpt-4.1-mini", usage, aiLimits: { input: Number(process.env.AI_MONTHLY_INPUT_TOKENS || 200000), output: Number(process.env.AI_MONTHLY_OUTPUT_TOKENS || 40000) } }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) { return apiError(error); }
+}
+export async function POST(request: Request) {
+  try {
+    checkOrigin(request); await requireMember();
+    const { revision, action } = z.object({ revision: z.number().int().min(0), action: actionSchema }).parse(await readJson(request));
+    return NextResponse.json(applyAction(revision, action));
+  } catch (error) { return apiError(error); }
+}

@@ -1,0 +1,81 @@
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { rmSync } from "node:fs";
+process.env.DATABASE_PATH = `./data/test-${randomUUID()}.sqlite`;
+const { db, readState, updateState, weekShopping } = await import("../lib/db");
+const { applyAction } = await import("../lib/actions");
+const { runScheduledPreparation } = await import("../lib/scheduler");
+const { chat } = await import("../lib/chat");
+const { hashPassword, verifyPassword } = await import("../lib/auth");
+const originalFetch = globalThis.fetch;
+after(() => { globalThis.fetch = originalFetch; db().close(); for (const suffix of ["", "-wal", "-shm"]) rmSync(process.env.DATABASE_PATH! + suffix, { force: true }); });
+
+test("password hashes verify without storing plaintext", () => {
+  const hash = hashPassword("correct horse battery");
+  assert.ok(!hash.includes("correct horse")); assert.ok(verifyPassword("correct horse battery", hash)); assert.ok(!verifyPassword("wrong", hash));
+});
+test("stale shared edits are rejected, and failed mutations are atomic", () => {
+  const state = readState();
+  applyAction(state.revision, { type: "manualItem", item: { name: "Coffee", amount: 1, unit: "pcs" } });
+  assert.throws(() => applyAction(state.revision, { type: "deleteItem", id: "missing" }), /household changed/);
+  const next = readState();
+  assert.throws(() => updateState(next.revision, draft => { draft.settings.name = "Should not save"; throw new Error("Abort"); }));
+  assert.equal(readState().settings.name, next.settings.name);
+});
+test("repeated draft preparation preserves household additions without duplication", () => {
+  const week = "2026-12-07";
+  applyAction(readState().revision, { type: "meal", meal: { date: week, slot: "dinner", servings: 2, recipeId: "lemon-pasta" } });
+  applyAction(readState().revision, { type: "prepare", week });
+  const first = weekShopping(readState(), week);
+  applyAction(readState().revision, { type: "prepare", week });
+  assert.deepEqual(weekShopping(readState(), week), first);
+  assert.equal(first.filter(i => i.name === "Coffee").length, 1);
+});
+test("checkmarks are scoped to a week and planned recipes cannot be deleted", () => {
+  applyAction(readState().revision, { type: "checkItem", id: "pasta|g:180", week: "2026-12-07", completed: true });
+  assert.equal(weekShopping(readState(), "2026-12-07").find(i => i.name === "Pasta")?.completed, true);
+  assert.equal(weekShopping(readState(), "2026-12-14").find(i => i.name === "Coffee")?.completed, false);
+  assert.throws(() => applyAction(readState().revision, { type: "deleteRecipe", id: "lemon-pasta" }), /Remove this recipe/);
+});
+test("an increased ingredient requirement does not inherit an old checkmark", () => {
+  applyAction(readState().revision, { type: "meal", meal: { date: "2026-12-07", slot: "dinner", servings: 4, recipeId: "lemon-pasta" } });
+  const pasta = weekShopping(readState(), "2026-12-07").find(i => i.name === "Pasta")!;
+  assert.equal(pasta.amount, 360); assert.equal(pasta.completed, false);
+});
+test("schedule uses household local time and claims a preparation only once", () => {
+  updateState(readState().revision, s => { s.settings.automationEnabled = true; s.settings.preparationDay = 4; s.settings.preparationTime = "18:00"; });
+  runScheduledPreparation(new Date("2026-12-10T16:59:00Z"));
+  assert.equal(db().prepare("SELECT count(*) AS n FROM jobs").get()?.n, 0);
+  runScheduledPreparation(new Date("2026-12-10T17:00:00Z"));
+  const revision = readState().revision;
+  runScheduledPreparation(new Date("2026-12-10T18:00:00Z"));
+  assert.equal(readState().revision, revision);
+  assert.equal(readState().lastPreparation?.week, "2026-12-14");
+  assert.equal(db().prepare("SELECT count(*) AS n FROM jobs").get()?.n, 1);
+});
+test("AI applies a complete week's meals atomically and reconciles usage", async () => {
+  process.env.OPENAI_API_KEY = "test-only-key";
+  globalThis.fetch = async () => Response.json({ usage: { prompt_tokens: 300, completion_tokens: 150 }, choices: [{ message: { tool_calls: [{ function: { name: "plan_week", arguments: JSON.stringify({ meals: [{ date: "2026-12-14", slot: "breakfast", recipeId: "overnight-oats", servings: 2 }, { date: "2026-12-14", slot: "lunch", recipeId: "chickpea-wraps", servings: 2 }] }) } }] } }] });
+  const before = readState();
+  const result = await chat("test-member", "Plan next week", "2026-12-14", before.revision);
+  assert.ok(result.changed); assert.match(result.reply, /Planned 2 meals/);
+  assert.equal(readState().meals.filter(m => m.date === "2026-12-14").length, 2);
+  const usage = db().prepare("SELECT input,output FROM usage").get();
+  assert.equal(usage?.input, 300); assert.equal(usage?.output, 150);
+});
+test("invalid AI changes do not partially modify state and checkout calls are rejected", async () => {
+  const before = readState();
+  globalThis.fetch = async () => Response.json({ usage: { prompt_tokens: 20, completion_tokens: 20 }, choices: [{ message: { tool_calls: [{ function: { name: "plan_week", arguments: JSON.stringify({ meals: [{ date: "2026-12-15", slot: "dinner", recipeId: "lemon-pasta", servings: 2 }, { date: "2026-12-16", slot: "dinner", recipeId: "invented", servings: 2 }] }) } }] } }] });
+  await assert.rejects(chat("test-member", "Plan meals", "2026-12-14", before.revision), /no longer exists/);
+  assert.deepEqual(readState(), before);
+  globalThis.fetch = async () => Response.json({ usage: { prompt_tokens: 20, completion_tokens: 20 }, choices: [{ message: { tool_calls: [{ function: { name: "submit_order", arguments: "{}" } }] } }] });
+  await assert.rejects(chat("test-member", "Submit my order", "2026-12-14", before.revision));
+  assert.deepEqual(readState(), before);
+});
+test("AI allowance prevents a request before contacting the provider", async () => {
+  process.env.AI_MONTHLY_INPUT_TOKENS = "1";
+  let called = false; globalThis.fetch = async () => { called = true; return Response.json({}); };
+  await assert.rejects(chat("test-member", "Hello", "2026-12-14", readState().revision), /allowance/);
+  assert.equal(called, false);
+});

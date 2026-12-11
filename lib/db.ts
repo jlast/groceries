@@ -1,0 +1,57 @@
+import { DatabaseSync } from "node:sqlite";
+import { mkdirSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
+import { defaultSettings, starterRecipes } from "./seed";
+import { shoppingForWeek, plusDays } from "./planning";
+import type { Meal, PantryItem, Recipe, Settings, ShoppingItem } from "./schema";
+
+const globalDb = globalThis as unknown as { weektableDb?: DatabaseSync };
+export function db() {
+  if (globalDb.weektableDb) return globalDb.weektableDb;
+  const path = resolve(/* turbopackIgnore: true */ process.env.DATABASE_PATH || "./data/weektable.sqlite");
+  mkdirSync(dirname(path), { recursive: true });
+  const database = new DatabaseSync(path);
+  database.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
+    CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, data TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS members (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, password TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, member_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS usage (month TEXT PRIMARY KEY, input INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, summary TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS login_attempts (key TEXT PRIMARY KEY, attempts INTEGER NOT NULL, expires INTEGER NOT NULL);
+  `);
+  database.prepare("INSERT OR IGNORE INTO state VALUES (1, 0, ?)").run(JSON.stringify({ settings: defaultSettings, recipes: starterRecipes, meals: [], pantry: [], manualItems: [], checked: {}, lastPreparation: null }));
+  globalDb.weektableDb = database;
+  return database;
+}
+export type State = {
+  settings: Settings; recipes: Recipe[]; meals: Meal[]; pantry: PantryItem[];
+  manualItems: ShoppingItem[]; checked: Record<string, boolean>;
+  lastPreparation: { at: string; week: string; source: string } | null;
+};
+export function readState(): State & { revision: number } {
+  const row = db().prepare("SELECT * FROM state WHERE id=1").get() as { revision: number; data: string };
+  return { ...JSON.parse(row.data), revision: row.revision };
+}
+export class ConflictError extends Error { constructor() { super("The household changed while you were editing. Refresh and try again."); } }
+export function updateState(revision: number, mutate: (state: State) => void) {
+  const current = readState();
+  if (current.revision !== revision) throw new ConflictError();
+  mutate(current);
+  const { revision: _, ...data } = current;
+  const result = db().prepare("UPDATE state SET data=?, revision=revision+1 WHERE id=1 AND revision=?").run(JSON.stringify(data), revision);
+  if (!result.changes) throw new ConflictError();
+  return readState();
+}
+export function weekShopping(state: State, week: string) {
+  const end = plusDays(week, 7);
+  const generated = shoppingForWeek(state.meals.filter(m => m.date >= week && m.date < end), state.recipes, state.settings.essentials, state.pantry);
+  return [...generated, ...state.manualItems].map(i => ({ ...i, completed: !!state.checked[`${week}|${i.id}`] }));
+}
+export function addMessage(memberId: string, role: "user" | "assistant", content: string) {
+  db().prepare("INSERT INTO messages (member_id,role,content,created_at) VALUES (?,?,?,?)").run(memberId, role, content, new Date().toISOString());
+}
+export function messages(memberId: string) {
+  return (db().prepare("SELECT id,role,content,created_at FROM messages WHERE member_id=? ORDER BY id DESC LIMIT 20").all(memberId) as { id: number; role: string; content: string; created_at: string }[]).reverse();
+}
+export function newId() { return randomUUID(); }

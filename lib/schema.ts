@@ -1,0 +1,43 @@
+import { z } from "zod";
+
+export const ingredientSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  amount: z.number().positive().max(100000),
+  unit: z.enum(["g", "kg", "ml", "l", "pcs", "tsp", "tbsp"]),
+});
+export const recipeSchema = z.object({
+  id: z.string().optional(),
+  title: z.string().trim().min(1).max(120),
+  meal: z.enum(["breakfast", "lunch", "dinner", "snack"]),
+  servings: z.number().int().min(1).max(50),
+  minutes: z.number().int().min(1).max(1440),
+  ingredients: z.array(ingredientSchema).min(1).max(80),
+  instructions: z.string().trim().min(1).max(12000),
+  tags: z.array(z.string().max(40)).max(12).default([]),
+});
+export const settingsSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  people: z.number().int().min(1).max(30),
+  budget: z.number().min(0).max(10000),
+  preferences: z.string().max(3000),
+  timezone: z.string().refine(value => { try { new Intl.DateTimeFormat("en", { timeZone: value }); return true; } catch { return false; } }, "Invalid timezone"),
+  preparationDay: z.number().int().min(0).max(6),
+  preparationTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+  deliveryDay: z.number().int().min(0).max(6),
+  deliveryWindow: z.string().max(100),
+  automationEnabled: z.boolean(),
+  essentials: z.array(ingredientSchema).max(100),
+});
+export const mealSchema = z.object({
+  id: z.string().optional(),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v => !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().slice(0, 10) === v, "Invalid date"),
+  slot: z.enum(["breakfast", "lunch", "dinner", "snack"]),
+  recipeId: z.string().min(1),
+  servings: z.number().int().min(1).max(50),
+});
+export type Ingredient = z.infer<typeof ingredientSchema>;
+export type Recipe = z.infer<typeof recipeSchema> & { id: string };
+export type Settings = z.infer<typeof settingsSchema>;
+export type Meal = z.infer<typeof mealSchema> & { id: string };
+export type ShoppingItem = Ingredient & { id: string; sources: string[]; completed: boolean; manual: boolean };
+export type PantryItem = Ingredient & { id: string };

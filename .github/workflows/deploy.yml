@@ -1,0 +1,51 @@
+name: Deploy to AWS
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+concurrency:
+  group: household-production
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci && npm test && npm run build
+      - name: Build and push an immutable image
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_SHA}"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+          printf 'APP_IMAGE=%s\n' "$IMAGE" >> "$GITHUB_ENV"
+      - name: Configure SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - name: Deploy containers
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          scp compose.yaml "$USER@$HOST:/opt/weektable/compose.yaml"
+          scp deploy/Caddyfile "$USER@$HOST:/opt/weektable/deploy/Caddyfile"
+          printf '%s' "$GH_TOKEN" | ssh "$USER@$HOST" "docker login ghcr.io -u '$GITHUB_ACTOR' --password-stdin"
+          ssh "$USER@$HOST" "cd /opt/weektable && APP_IMAGE='$APP_IMAGE' docker compose pull app && APP_IMAGE='$APP_IMAGE' docker compose --profile production up -d --no-build --wait app proxy"
+      - name: Remove temporary SSH credentials
+        if: always()
+        run: rm -f ~/.ssh/id_ed25519
