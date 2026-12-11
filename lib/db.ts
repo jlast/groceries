@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { defaultSettings, starterRecipes } from "./seed";
+import { defaultSettings, legacyStarterRecipes, starterRecipes } from "./seed";
 import { shoppingForWeek, plusDays } from "./planning";
 import type { Meal, PantryItem, Recipe, Settings, ShoppingItem } from "./schema";
 
@@ -21,6 +21,12 @@ export function db() {
     CREATE TABLE IF NOT EXISTS login_attempts (key TEXT PRIMARY KEY, attempts INTEGER NOT NULL, expires INTEGER NOT NULL);
   `);
   database.prepare("INSERT OR IGNORE INTO state VALUES (1, 0, ?)").run(JSON.stringify({ settings: defaultSettings, recipes: starterRecipes, meals: [], pantry: [], manualItems: [], checked: {}, lastPreparation: null }));
+  // Translate only the untouched English starter state, preserving any household edits.
+  const initial = database.prepare("SELECT revision,data FROM state WHERE id=1").get() as { revision: number; data: string };
+  const legacyState = { settings: { ...defaultSettings, name: "Our household", deliveryWindow: "Morning" }, recipes: legacyStarterRecipes, meals: [], pantry: [], manualItems: [], checked: {}, lastPreparation: null };
+  if (initial.revision === 0 && initial.data === JSON.stringify(legacyState)) {
+    database.prepare("UPDATE state SET data=?,revision=revision+1 WHERE id=1 AND revision=0").run(JSON.stringify({ ...legacyState, settings: defaultSettings, recipes: starterRecipes }));
+  }
   globalDb.weektableDb = database;
   return database;
 }
@@ -33,7 +39,7 @@ export function readState(): State & { revision: number } {
   const row = db().prepare("SELECT * FROM state WHERE id=1").get() as { revision: number; data: string };
   return { ...JSON.parse(row.data), revision: row.revision };
 }
-export class ConflictError extends Error { constructor() { super("The household changed while you were editing. Refresh and try again."); } }
+export class ConflictError extends Error { constructor() { super("Het huishouden is gewijzigd terwijl je aan het bewerken was. Vernieuw de pagina en probeer het opnieuw."); } }
 export function updateState(revision: number, mutate: (state: State) => void) {
   const current = readState();
   if (current.revision !== revision) throw new ConflictError();

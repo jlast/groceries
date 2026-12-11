@@ -27,6 +27,6 @@ test("connects through real MCP HTTP transport with bearer auth", async () => {
   assert.equal(basket.subtotal, 300); assert.equal(calls, 1);
 });
 test("does not expose discovered checkout tools as callable operations", async () => {
-  await assert.rejects(callJumbo("jumbo_submit_order"), /not enabled/);
+  await assert.rejects(callJumbo("jumbo_submit_order"), /niet ingeschakeld/);
   assert.equal(calls, 1);
 });

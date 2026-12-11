@@ -93,7 +93,51 @@ Before enabling order submission, implement a durable approval record bound to t
 - One recipe per date and meal slot; adding another replaces that slot. Deleting a recipe used by a plan is blocked.
 - Budget is a stored target, not a validated basket estimate. Preferences guide AI suggestions; ingredient labels remain the source for allergen information.
 
-## Production on AWS Lightsail
+## Deploy to AWS through GitHub (no domain needed)
+
+The manual **Deploy to AWS** workflow creates and updates a CloudFormation stack in the sandbox account. It uses GitHub OIDC, ECR, one `t3.small` EC2 server, an encrypted 10 GB EBS data disk, Secrets Manager, Systems Manager and CloudFront. CloudFront provides an HTTPS `*.cloudfront.net` address. AWS charges for these resources while they exist, including the server, disks, public IPv4 address and secrets.
+
+### One-time GitHub setup
+
+In **Settings → Environments → production**, add:
+
+| Type | Name | Value |
+|---|---|---|
+| Variable | `AWS_ROLE_ARN` | `arn:aws:iam::006123894409:role/GitHubDeployGroceries` |
+| Variable | `AWS_REGION` | `eu-west-1` |
+| Secret | `HOUSEHOLD_INVITE_CODE` | A long, random invitation code of your choice |
+| Secret | `OPENAI_API_KEY` | Optional OpenAI API key; required only for chat |
+
+Restrict this environment's deployment branches to **main**. The AWS role's OIDC trust must require audience `sts.amazonaws.com` and subject `repo:jlast/groceries:environment:production`. The workflow also rejects other branches and AWS accounts. The role currently uses the sandbox's `AdministratorAccess` policy so it can provision the infrastructure. No AWS access key or SSH key is needed.
+
+The production `AUTH_SECRET` is generated automatically and stays in AWS Secrets Manager. The local `.env.local` file and local SQLite data are not uploaded. The deployed website starts with a new household database. Changing the invite code does not remove existing members.
+
+### Run a deployment
+
+1. Commit and push the project to `jlast/groceries` on `main`.
+2. Open **Actions → Deploy to AWS → Run workflow → main**.
+3. Allow roughly 10–20 minutes for the first run, including CloudFront setup.
+4. Open the website link in the successful workflow run's **Summary**. The same address is available under **CloudFormation → groceries-production → Outputs → SiteUrl**.
+5. Create your household account using the `HOUSEHOLD_INVITE_CODE` set in GitHub.
+
+Deployments run type checks and tests, build a commit-tagged image, and deploy using SSM. The server reads its application credentials using an EC2 role. No SSH port is opened. CloudFront forwards viewer Host, Origin and cookies, disables caching, and adds a secret origin header. The origin only accepts HTTP from CloudFront's managed network range and validates that header. The connection from the browser to CloudFront uses HTTPS; the CloudFront-to-origin connection uses HTTP.
+
+Each deployment keeps the existing database at `/srv/weektable/db/weektable.sqlite` on the separate EBS disk. App health is checked before completion; a failed app health check restarts the previous image if available. Deployments briefly interrupt requests while containers restart. `checks.yml` separately verifies the authenticated desktop/mobile browser journey.
+
+### Manage the installation
+
+- **Server access:** EC2 → Instances → the `groceries-production` instance → Connect → Session Manager.
+- **Deployment logs:** Systems Manager → Run Command; the GitHub log includes the command ID.
+- **Bootstrap failures:** inspect `/var/log/cloud-init-output.log` on the EC2 server.
+- **App logs:** `sudo docker logs weektable-app`.
+- **Settings:** edit the app secret identified by CloudFormation's `AppSecretArn` output. It supports `OPENAI_MODEL`, `AI_MONTHLY_INPUT_TOKENS`, and `AI_MONTHLY_OUTPUT_TOKENS` in addition to the credentials. Run the workflow to apply settings. Nonempty GitHub secrets overwrite their corresponding settings; leaving the optional API key empty preserves an existing AWS value. Remove the key directly in Secrets Manager to disable chat.
+- **Backups:** snapshot the data volume after stopping `weektable-app`, or use SQLite's online backup API. Copying only a live `.sqlite` file can lose WAL data. A persistent volume is not itself a backup.
+- **Rollback:** rerun a known good commit's deployment workflow. The ECR repository keeps the latest 20 images. Database schema changes must remain compatible with the earlier app or have a separate restore plan.
+- **Teardown:** deleting `groceries-production` removes the server and CloudFront, but deliberately retains the database volume, app secret and ECR repository. Those retained resources continue to incur storage charges until deleted. Recreating the stack creates new storage; restoring retained data is a separate step.
+
+This workflow deploys the meal planner and optional OpenAI chat. The optional Jumbo MCP still needs its separate authenticated setup; it is not provisioned by this stack.
+
+## Manual Docker hosting with your own domain
 
 Use a Linux instance with Docker and the Compose plugin, a static IP and a domain pointing to it. A small instance with around 2 GB RAM is a sensible starting point; GitHub builds the production image. Verify current regional AWS pricing before provisioning. Allow ports 80/443 and restrict SSH to your access needs.
 
@@ -116,23 +160,6 @@ docker compose --profile production up -d app proxy
 ```
 
 The MCP's `/data` bind mount is mandatory; losing rotated tokens requires another interactive login. Host or cloud snapshots should include the current database **and** token storage, stored as credentials. Stop the app before a filesystem database backup or use SQLite's online backup API; do not copy only a live WAL-mode `.sqlite` file. Do not run `docker compose down -v` unless deliberately erasing named volumes.
-
-### Deploy through GitHub
-
-Push this standalone repository to your GitHub repository. No remote, commits, AWS resources or deployments were created automatically.
-
-`checks.yml` runs type checks, unit/integration tests, production build and Chromium end-to-end checks.
-
-`deploy.yml` is **manually triggered**. Configure a GitHub `production` environment and these secrets:
-
-| Secret | Value |
-|---|---|
-| `DEPLOY_HOST` | Lightsail hostname or static IP |
-| `DEPLOY_USER` | SSH deployment user |
-| `DEPLOY_SSH_KEY` | Private key for that user |
-| `DEPLOY_KNOWN_HOSTS` | Verified SSH host-key line for the host |
-
-The server must already have `/opt/weektable/deploy/`, Docker/Compose and its configured `.env`. The workflow tests/builds the app, pushes a commit-tagged image to GHCR, copies Compose/Caddy configuration and pulls/restarts the app over SSH. Existing data volumes and the separately started MCP survive app deployments. The temporary GitHub token grants the server access to pull that image during deployment; future pulls require another valid token. Images are tagged by commit so rollback can target a known previous image. Database schema is initialized additively at startup; future destructive schema changes will need explicit migrations.
 
 ## Verification
 

@@ -9,7 +9,7 @@ export async function POST(request: Request) {
     checkOrigin(request);
     const data = z.object({ mode: z.enum(["login", "register", "logout"]), name: z.string().trim().min(1).max(60).optional(), password: z.string().min(10).max(128).optional(), invite: z.string().max(200).optional() }).parse(await readJson(request));
     if (data.mode === "logout") { await clearSession(); return NextResponse.json({ ok: true }); }
-    if (!data.name || !data.password) throw new Error("Enter a name and a password of at least 10 characters.");
+    if (!data.name || !data.password) throw new Error("Vul een naam en een wachtwoord van minimaal 10 tekens in.");
     checkRateLimit("auth-global", 100);
     checkRateLimit(`auth:${data.name.toLowerCase()}`, 12);
     let id: string;
@@ -18,7 +18,7 @@ export async function POST(request: Request) {
       const member = db().prepare("SELECT * FROM members WHERE name=? COLLATE NOCASE").get(data.name) as { id: string; password: string } | undefined;
       // Always run the password hash, even for an unknown account.
       const valid = verifyPassword(data.password, member?.password || "00000000000000000000000000000000:" + "0".repeat(128));
-      if (!member || !valid) throw new Error("Name or password is incorrect.");
+      if (!member || !valid) throw new Error("De naam of het wachtwoord is onjuist.");
       id = member.id;
     }
     await setSession(id);

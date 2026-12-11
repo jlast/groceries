@@ -23,20 +23,20 @@ export function applyAction(revision: number, rawAction: unknown) {
       case "settings": state.settings = action.settings; break;
       case "recipe": {
         const recipe = { ...action.recipe, id: action.recipe.id || newId() };
-        if (action.recipe.id && !state.recipes.some(r => r.id === recipe.id)) throw new Error("Recipe no longer exists.");
+        if (action.recipe.id && !state.recipes.some(r => r.id === recipe.id)) throw new Error("Dit recept bestaat niet meer.");
         state.recipes = [...state.recipes.filter(r => r.id !== recipe.id), recipe]; break;
       }
       case "deleteRecipe": {
-        if (state.meals.some(m => m.recipeId === action.id)) throw new Error("Remove this recipe from the meal plan before deleting it.");
+        if (state.meals.some(m => m.recipeId === action.id)) throw new Error("Verwijder dit recept eerst uit de maaltijdplanning voordat je het verwijdert.");
         state.recipes = state.recipes.filter(r => r.id !== action.id); break;
       }
       case "meal": {
-        if (!state.recipes.some(r => r.id === action.meal.recipeId)) throw new Error("Choose an existing recipe.");
+        if (!state.recipes.some(r => r.id === action.meal.recipeId)) throw new Error("Kies een bestaand recept.");
         const meal = { ...action.meal, id: action.meal.id || newId() };
         state.meals = [...state.meals.filter(m => m.id !== meal.id && !(m.date === meal.date && m.slot === meal.slot)), meal]; break;
       }
       case "deleteMeal": state.meals = state.meals.filter(m => m.id !== action.id); break;
-      case "manualItem": state.manualItems.push({ ...action.item, id: newId(), manual: true, completed: false, sources: ["Household addition"] }); break;
+      case "manualItem": state.manualItems.push({ ...action.item, id: newId(), manual: true, completed: false, sources: ["Toegevoegd door huishouden"] }); break;
       case "deleteItem": state.manualItems = state.manualItems.filter(i => i.id !== action.id); break;
       case "checkItem": state.checked[`${action.week}|${action.id}`] = action.completed; break;
       case "pantry": state.pantry.push({ ...action.item, id: newId() }); break;

@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+z.config(z.locales.nl());
+
 export const ingredientSchema = z.object({
   name: z.string().trim().min(1).max(120),
   amount: z.number().positive().max(100000),
@@ -20,7 +22,7 @@ export const settingsSchema = z.object({
   people: z.number().int().min(1).max(30),
   budget: z.number().min(0).max(10000),
   preferences: z.string().max(3000),
-  timezone: z.string().refine(value => { try { new Intl.DateTimeFormat("en", { timeZone: value }); return true; } catch { return false; } }, "Invalid timezone"),
+  timezone: z.string().refine(value => { try { new Intl.DateTimeFormat("nl-NL", { timeZone: value }); return true; } catch { return false; } }, "Ongeldige tijdzone"),
   preparationDay: z.number().int().min(0).max(6),
   preparationTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
   deliveryDay: z.number().int().min(0).max(6),
@@ -30,7 +32,7 @@ export const settingsSchema = z.object({
 });
 export const mealSchema = z.object({
   id: z.string().optional(),
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v => !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().slice(0, 10) === v, "Invalid date"),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v => !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().slice(0, 10) === v, "Ongeldige datum"),
   slot: z.enum(["breakfast", "lunch", "dinner", "snack"]),
   recipeId: z.string().min(1),
   servings: z.number().int().min(1).max(50),

@@ -5,14 +5,14 @@ import { db, newId } from "./db";
 const cookieName = "weektable_session";
 function secret() {
   if (process.env.AUTH_SECRET && process.env.AUTH_SECRET.length >= 32) return process.env.AUTH_SECRET;
-  if (process.env.NODE_ENV === "production") throw new Error("Set AUTH_SECRET to at least 32 characters before running in production.");
+  if (process.env.NODE_ENV === "production") throw new Error("Stel AUTH_SECRET in op minimaal 32 tekens voordat je de app in productie gebruikt.");
   return "weektable-local-development-only-secret";
 }
 function sign(value: string) { return createHmac("sha256", secret()).update(value).digest("base64url"); }
 function safeEqual(a: string, b: string) { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); }
 export function inviteCode() {
   if (process.env.HOUSEHOLD_INVITE_CODE) return process.env.HOUSEHOLD_INVITE_CODE;
-  if (process.env.NODE_ENV === "production") throw new Error("Set HOUSEHOLD_INVITE_CODE before running in production.");
+  if (process.env.NODE_ENV === "production") throw new Error("Stel HOUSEHOLD_INVITE_CODE in voordat je de app in productie gebruikt.");
   return "welcome-home";
 }
 export function hashPassword(password: string, salt = randomBytes(16).toString("hex")) { return `${salt}:${scryptSync(password, salt, 64).toString("hex")}`; }
@@ -35,8 +35,8 @@ export async function setSession(id: string) {
 }
 export async function clearSession() { (await cookies()).delete(cookieName); }
 export function createMember(name: string, password: string, invite: string) {
-  if (!safeEqual(invite, inviteCode())) throw new Error("The household invite code is incorrect.");
-  if (db().prepare("SELECT id FROM members WHERE name=? COLLATE NOCASE").get(name)) throw new Error("That name is already registered. Sign in instead.");
+  if (!safeEqual(invite, inviteCode())) throw new Error("De uitnodigingscode is onjuist.");
+  if (db().prepare("SELECT id FROM members WHERE name=? COLLATE NOCASE").get(name)) throw new Error("Deze naam is al geregistreerd. Log in met je bestaande account.");
   const id = newId();
   db().prepare("INSERT INTO members VALUES (?,?,?)").run(id, name, hashPassword(password));
   return id;
@@ -45,5 +45,5 @@ export function checkRateLimit(key: string, limit: number, windowMs = 15 * 60000
   const now = Date.now();
   db().prepare("DELETE FROM login_attempts WHERE expires < ?").run(now);
   const row = db().prepare("INSERT INTO login_attempts VALUES (?,1,?) ON CONFLICT(key) DO UPDATE SET attempts=attempts+1 RETURNING attempts").get(key, now + windowMs) as { attempts: number };
-  if (row.attempts > limit) throw new Error("Too many requests. Please try again later.");
+  if (row.attempts > limit) throw new Error("Te veel verzoeken. Probeer het later opnieuw.");
 }

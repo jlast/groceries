@@ -18,7 +18,7 @@ test("password hashes verify without storing plaintext", () => {
 test("stale shared edits are rejected, and failed mutations are atomic", () => {
   const state = readState();
   applyAction(state.revision, { type: "manualItem", item: { name: "Coffee", amount: 1, unit: "pcs" } });
-  assert.throws(() => applyAction(state.revision, { type: "deleteItem", id: "missing" }), /household changed/);
+  assert.throws(() => applyAction(state.revision, { type: "deleteItem", id: "missing" }), /huishouden is gewijzigd/);
   const next = readState();
   assert.throws(() => updateState(next.revision, draft => { draft.settings.name = "Should not save"; throw new Error("Abort"); }));
   assert.equal(readState().settings.name, next.settings.name);
@@ -36,7 +36,7 @@ test("checkmarks are scoped to a week and planned recipes cannot be deleted", ()
   applyAction(readState().revision, { type: "checkItem", id: "pasta|g:180", week: "2026-12-07", completed: true });
   assert.equal(weekShopping(readState(), "2026-12-07").find(i => i.name === "Pasta")?.completed, true);
   assert.equal(weekShopping(readState(), "2026-12-14").find(i => i.name === "Coffee")?.completed, false);
-  assert.throws(() => applyAction(readState().revision, { type: "deleteRecipe", id: "lemon-pasta" }), /Remove this recipe/);
+  assert.throws(() => applyAction(readState().revision, { type: "deleteRecipe", id: "lemon-pasta" }), /Verwijder dit recept/);
 });
 test("an increased ingredient requirement does not inherit an old checkmark", () => {
   applyAction(readState().revision, { type: "meal", meal: { date: "2026-12-07", slot: "dinner", servings: 4, recipeId: "lemon-pasta" } });
@@ -59,7 +59,7 @@ test("AI applies a complete week's meals atomically and reconciles usage", async
   globalThis.fetch = async () => Response.json({ usage: { prompt_tokens: 300, completion_tokens: 150 }, choices: [{ message: { tool_calls: [{ function: { name: "plan_week", arguments: JSON.stringify({ meals: [{ date: "2026-12-14", slot: "breakfast", recipeId: "overnight-oats", servings: 2 }, { date: "2026-12-14", slot: "lunch", recipeId: "chickpea-wraps", servings: 2 }] }) } }] } }] });
   const before = readState();
   const result = await chat("test-member", "Plan next week", "2026-12-14", before.revision);
-  assert.ok(result.changed); assert.match(result.reply, /Planned 2 meals/);
+  assert.ok(result.changed); assert.match(result.reply, /2 maaltijden ingepland/);
   assert.equal(readState().meals.filter(m => m.date === "2026-12-14").length, 2);
   const usage = db().prepare("SELECT input,output FROM usage").get();
   assert.equal(usage?.input, 300); assert.equal(usage?.output, 150);
@@ -67,7 +67,7 @@ test("AI applies a complete week's meals atomically and reconciles usage", async
 test("invalid AI changes do not partially modify state and checkout calls are rejected", async () => {
   const before = readState();
   globalThis.fetch = async () => Response.json({ usage: { prompt_tokens: 20, completion_tokens: 20 }, choices: [{ message: { tool_calls: [{ function: { name: "plan_week", arguments: JSON.stringify({ meals: [{ date: "2026-12-15", slot: "dinner", recipeId: "lemon-pasta", servings: 2 }, { date: "2026-12-16", slot: "dinner", recipeId: "invented", servings: 2 }] }) } }] } }] });
-  await assert.rejects(chat("test-member", "Plan meals", "2026-12-14", before.revision), /no longer exists/);
+  await assert.rejects(chat("test-member", "Plan meals", "2026-12-14", before.revision), /bestaat niet meer/);
   assert.deepEqual(readState(), before);
   globalThis.fetch = async () => Response.json({ usage: { prompt_tokens: 20, completion_tokens: 20 }, choices: [{ message: { tool_calls: [{ function: { name: "submit_order", arguments: "{}" } }] } }] });
   await assert.rejects(chat("test-member", "Submit my order", "2026-12-14", before.revision));
@@ -76,6 +76,6 @@ test("invalid AI changes do not partially modify state and checkout calls are re
 test("AI allowance prevents a request before contacting the provider", async () => {
   process.env.AI_MONTHLY_INPUT_TOKENS = "1";
   let called = false; globalThis.fetch = async () => { called = true; return Response.json({}); };
-  await assert.rejects(chat("test-member", "Hello", "2026-12-14", readState().revision), /allowance/);
+  await assert.rejects(chat("test-member", "Hello", "2026-12-14", readState().revision), /tokenlimiet/);
   assert.equal(called, false);
 });

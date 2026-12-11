@@ -1,51 +1,116 @@
 name: Deploy to AWS
 on:
   workflow_dispatch:
+
 permissions:
   contents: read
-  packages: write
+  id-token: write
+
 concurrency:
   group: household-production
   cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     environment: production
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      STACK_NAME: groceries-production
+      HOUSEHOLD_INVITE_CODE: ${{ secrets.HOUSEHOLD_INVITE_CODE }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
     steps:
       - uses: actions/checkout@v4
+      - name: Check deployment settings
+        env:
+          AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
+        run: |
+          test -n "$AWS_REGION" || { echo 'Set production variable AWS_REGION.'; exit 1; }
+          test -n "$AWS_ROLE_ARN" || { echo 'Set production variable AWS_ROLE_ARN.'; exit 1; }
+          test -n "$HOUSEHOLD_INVITE_CODE" || { echo 'Set production secret HOUSEHOLD_INVITE_CODE.'; exit 1; }
+          test "$GITHUB_REF" = refs/heads/main || { echo 'Deploy from main only.'; exit 1; }
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
-      - run: npm ci && npm test && npm run build
-      - name: Build and push an immutable image
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Build the production image
+        run: docker build --platform linux/amd64 -t "weektable-build:$GITHUB_SHA" .
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Create or update AWS hosting
         run: |
-          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_SHA}"
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker build -t "$IMAGE" .
-          docker push "$IMAGE"
-          printf 'APP_IMAGE=%s\n' "$IMAGE" >> "$GITHUB_ENV"
-      - name: Configure SSH
-        env:
-          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          test "$(aws sts get-caller-identity --query Account --output text)" = '006123894409'
+          PREFIX_LIST=$(aws ec2 describe-managed-prefix-lists \
+            --filters Name=prefix-list-name,Values=com.amazonaws.global.cloudfront.origin-facing \
+            --query 'PrefixLists[0].PrefixListId' --output text)
+          test "$PREFIX_LIST" != None
+          # Backticks are JMESPath literals, not shell substitutions.
+          # shellcheck disable=SC2016
+          AMI_ID=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" \
+            --query 'Stacks[0].Parameters[?ParameterKey==`AmiId`].ParameterValue | [0]' \
+            --output text 2>/dev/null || true)
+          if [ -z "$AMI_ID" ] || [ "$AMI_ID" = None ]; then
+            AMI_ID=$(aws ssm get-parameter \
+              --name /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64 \
+              --query Parameter.Value --output text)
+          fi
+          aws cloudformation deploy \
+            --stack-name "$STACK_NAME" \
+            --template-file deploy/aws.yaml \
+            --parameter-overrides CloudFrontPrefixListId="$PREFIX_LIST" AmiId="$AMI_ID" \
+            --capabilities CAPABILITY_IAM \
+            --no-fail-on-empty-changeset
+          aws cloudformation describe-stacks --stack-name "$STACK_NAME" \
+            --query 'Stacks[0].Outputs' --output json > /tmp/stack-outputs.json
+          python3 - <<'PY'
+          import json, os
+          outputs = json.load(open('/tmp/stack-outputs.json'))
+          with open(os.environ['GITHUB_ENV'], 'a') as target:
+              for entry in outputs:
+                  target.write(f"{entry['OutputKey']}={entry['OutputValue']}\n")
+          PY
+      - name: Store application settings in AWS Secrets Manager
         run: |
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
-          chmod 600 ~/.ssh/id_ed25519
-          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-      - name: Deploy containers
-        env:
-          HOST: ${{ secrets.DEPLOY_HOST }}
-          USER: ${{ secrets.DEPLOY_USER }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          aws secretsmanager get-secret-value --secret-id "$AppSecretArn" \
+            --query SecretString --output text > /tmp/app-secret.json
+          chmod 600 /tmp/app-secret.json
+          python3 - <<'PY'
+          import json, os
+          path = '/tmp/app-secret.json'
+          data = json.load(open(path))
+          for name in ('HOUSEHOLD_INVITE_CODE', 'OPENAI_API_KEY'):
+              value = os.environ.get(name, '')
+              if '\n' in value or '\r' in value:
+                  raise SystemExit(f'{name} must be a single line.')
+              if value:
+                  data[name] = value
+          with open(path, 'w') as target:
+              json.dump(data, target)
+          PY
+          aws secretsmanager put-secret-value --secret-id "$AppSecretArn" \
+            --secret-string file:///tmp/app-secret.json > /dev/null
+          rm /tmp/app-secret.json
+      - uses: aws-actions/amazon-ecr-login@v2
+      - name: Push the production image
         run: |
-          scp compose.yaml "$USER@$HOST:/opt/weektable/compose.yaml"
-          scp deploy/Caddyfile "$USER@$HOST:/opt/weektable/deploy/Caddyfile"
-          printf '%s' "$GH_TOKEN" | ssh "$USER@$HOST" "docker login ghcr.io -u '$GITHUB_ACTOR' --password-stdin"
-          ssh "$USER@$HOST" "cd /opt/weektable && APP_IMAGE='$APP_IMAGE' docker compose pull app && APP_IMAGE='$APP_IMAGE' docker compose --profile production up -d --no-build --wait app proxy"
-      - name: Remove temporary SSH credentials
+          APP_IMAGE="$RepositoryUri:$GITHUB_SHA"
+          docker tag "weektable-build:$GITHUB_SHA" "$APP_IMAGE"
+          docker push "$APP_IMAGE"
+          echo "APP_IMAGE=$APP_IMAGE" >> "$GITHUB_ENV"
+      - name: Deploy through AWS Systems Manager
+        run: python3 deploy/run-deploy.py
+      - name: Verify the public HTTPS endpoint
+        run: |
+          curl --fail --silent --show-error --retry 12 --retry-all-errors \
+            --retry-delay 10 --max-time 30 "$SiteUrl/api/health"
+          echo "### Website: $SiteUrl" >> "$GITHUB_STEP_SUMMARY"
+          echo "Image: \`$APP_IMAGE\`" >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove temporary settings
         if: always()
-        run: rm -f ~/.ssh/id_ed25519
+        run: rm -f /tmp/app-secret.json /tmp/stack-outputs.json

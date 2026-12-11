@@ -20,7 +20,7 @@ export function shoppingForWeek(meals: Meal[], recipes: Recipe[], essentials: Se
     const recipe = recipes.find(r => r.id === meal.recipeId);
     if (recipe) for (const item of recipe.ingredients) add(item, meal.servings / recipe.servings, recipe.title);
   }
-  for (const item of essentials) add(item, 1, "Weekly essential");
+  for (const item of essentials) add(item, 1, "Vaste weekboodschap");
   for (const item of pantry) {
     const current = items.get(ingredientKey(item));
     if (current) current.amount = Math.max(0, current.amount - amountInBase(item));

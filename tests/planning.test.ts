@@ -13,7 +13,7 @@ test("scales servings, converts compatible units, aggregates essentials and subt
   assert.equal(list.find(i => i.name === "Carrots")?.amount, 750);
   const milk = list.find(i => i.name === "Milk")!;
   assert.equal(milk.amount, 1750);
-  assert.deepEqual(milk.sources, ["Soup", "Weekly essential"]);
+  assert.deepEqual(milk.sources, ["Soup", "Vaste weekboodschap"]);
 });
 test("does not mix volume with mass and never returns negative requirements", () => {
   const list = shoppingForWeek([], [], [{ name: "Oats", amount: 1, unit: "kg" }, { name: "Oats", amount: 2, unit: "pcs" }], [{ id: "1", name: "Oats", amount: 2, unit: "kg" }]);
