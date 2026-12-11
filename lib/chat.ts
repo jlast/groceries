@@ -35,7 +35,7 @@ const tools = [
   { type: "function", function: { name: "plan_meal", description: "Schedule an existing recipe in a specific meal slot. Replaces that date and slot only. Use recipe IDs from the provided context.", parameters: { type: "object", properties: { date: { type: "string", description: "YYYY-MM-DD" }, slot: { type: "string", enum: ["breakfast", "lunch", "dinner", "snack"] }, recipeId: { type: "string" }, servings: { type: "integer" } }, required: ["date", "slot", "recipeId", "servings"], additionalProperties: false } } },
   { type: "function", function: { name: "plan_week", description: "Schedule up to 28 meals using existing recipe IDs for a whole week. Replaces only the specified date and meal slots. Do not invent recipes.", parameters: { type: "object", properties: { meals: { type: "array", maxItems: 28, items: { type: "object", properties: { date: { type: "string" }, slot: { type: "string", enum: ["breakfast", "lunch", "dinner", "snack"] }, recipeId: { type: "string" }, servings: { type: "integer" } }, required: ["date", "slot", "recipeId", "servings"], additionalProperties: false } } }, required: ["meals"], additionalProperties: false } } },
   { type: "function", function: { name: "list_jumbo_lists", description: "Read named personal Jumbo lists (CUSTOMER), favourite products (FAVORITE), or followed/saved shared lists (FOLLOWING). Start with CUSTOMER and offset 0, also check FOLLOWING if the user asks for saved/shared lists. Present titles for individual selection; never import all lists.", parameters: { type: "object", properties: { kind: { type: "string", enum: ["CUSTOMER", "FAVORITE", "FOLLOWING"] }, offset: { type: "integer" } }, required: ["kind", "offset"], additionalProperties: false } } },
-  { type: "function", function: { name: "get_jumbo_list", description: "Read one selected saved Jumbo list's products and pack quantities. Start offset 0, follow next_offset until null. These are not recipe quantities or instructions. Read again in the current turn before importing.", parameters: { type: "object", properties: { list_id: { type: "string" }, offset: { type: "integer" } }, required: ["list_id", "offset"], additionalProperties: false } } },
+  { type: "function", function: { name: "get_jumbo_list", description: "Read one selected saved Jumbo list's products and pack quantities. Use its actual ID from the overview, or its exact name when the ID is unknown. Use the returned canonical id for imports and subsequent pages. Start offset 0, follow next_offset until null. These are not recipe quantities or instructions. Read again in the current turn before importing.", parameters: { type: "object", properties: { list_id: { type: "string" }, offset: { type: "integer" } }, required: ["list_id", "offset"], additionalProperties: false } } },
   { type: "function", function: { name: "import_jumbo_recipe", description: "Import exactly one explicitly selected and fully read Jumbo list as a local recipe. Use only its actual products; ask about missing servings/quantities or unclear products. Cooking instructions are an assistant-generated proposal, not sourced from the list. Never changes Jumbo.", parameters: { type: "object", properties: { list_id: { type: "string" }, recipe: recipeJson }, required: ["list_id", "recipe"], additionalProperties: false } } },
 ].map(tool => ({ ...tool, function: { ...tool.function, strict: true } }));
 const callSchema = z.object({ id: z.string().optional(), function: z.object({ name: z.enum(["add_shopping_item", "save_recipe", "plan_meal", "plan_week", "list_jumbo_lists", "get_jumbo_list", "import_jumbo_recipe"]), arguments: z.string() }) });
@@ -44,6 +44,7 @@ const listPageSchema = z.object({
   id: z.string(), title: z.string().max(200), products_count: z.number().int().nonnegative(),
   offset: z.number().int().nonnegative(), total: z.number().int().nonnegative(), next_offset: z.number().int().nullable(),
   items: z.array(z.unknown()).max(50),
+  requested_list: z.string().optional(),
 });
 
 export async function chat(memberId: string, text: string, week: string, revision: number) {
@@ -112,7 +113,7 @@ export async function chat(memberId: string, text: string, week: string, revisio
         const args = z.object({ list_id: z.string().min(1).max(200), offset: z.number().int().min(0).max(10000) }).parse(JSON.parse(call.function.arguments));
         const result = await callJumbo("jumbo_get_saved_list", { ...args, limit: 50 }, signal);
         const page = listPageSchema.parse(result);
-        if (page.id !== args.list_id || page.offset !== args.offset || page.total !== page.products_count) throw new Error("Jumbo gaf onverwachte lijstgegevens terug.");
+        if ((page.id !== args.list_id && page.requested_list !== args.list_id) || page.offset !== args.offset || page.total !== page.products_count) throw new Error("Jumbo gaf onverwachte lijstgegevens terug.");
         const loaded = loadedLists.get(page.id) ?? { title: page.title, total: page.total, pages: new Map<number, number>() };
         if (loaded.total !== page.total || loaded.title !== page.title) throw new Error("Het Jumbo-lijstje is gewijzigd tijdens het lezen. Probeer het opnieuw.");
         loaded.pages.set(page.offset, page.items.length);
@@ -145,12 +146,13 @@ export async function chat(memberId: string, text: string, week: string, revisio
         next.recipes.push(recipe); summaries.push(`‘${recipe.title}’ opgeslagen in het receptenboek (${recipe.servings} porties).`);
       } else if (change.name === "import_jumbo_recipe") {
         const args = z.object({ list_id: z.string(), recipe: recipeSchema.omit({ id: true, source: true }) }).parse(change.args);
-        const loaded = loadedLists.get(args.list_id);
+        const matchingLists = [...loadedLists].filter(([id, list]) => id === args.list_id || list.title.trim().toLocaleLowerCase("nl-NL") === args.list_id.trim().toLocaleLowerCase("nl-NL"));
+        const [sourceId, loaded] = matchingLists.length === 1 ? matchingLists[0] : [];
         let count = 0;
         while (loaded && count < loaded.total && loaded.pages.get(count)) count += loaded.pages.get(count)!;
-        if (!loaded || loaded.total === 0 || count !== loaded.total) throw new Error("Lees eerst het volledige gekozen Jumbo-lijstje voordat je het importeert.");
-        if (next.recipes.some(recipe => recipe.source?.type === "jumbo-list" && recipe.source.id === args.list_id)) throw new Error("Dit Jumbo-lijstje is al geïmporteerd. Je kunt het bestaande recept bewerken.");
-        const recipe = { ...args.recipe, id: newId(), source: { type: "jumbo-list" as const, id: args.list_id, title: loaded.title } };
+        if (!sourceId || !loaded || loaded.total === 0 || count !== loaded.total) throw new Error("Lees eerst het volledige gekozen Jumbo-lijstje voordat je het importeert.");
+        if (next.recipes.some(recipe => recipe.source?.type === "jumbo-list" && recipe.source.id === sourceId)) throw new Error("Dit Jumbo-lijstje is al geïmporteerd. Je kunt het bestaande recept bewerken.");
+        const recipe = { ...args.recipe, id: newId(), source: { type: "jumbo-list" as const, id: sourceId, title: loaded.title } };
         next.recipes.push(recipe);
         summaries.push(`‘${recipe.title}’ geïmporteerd uit Jumbo-lijstje ‘${loaded.title}’. De bereidingswijze is een voorstel van de assistent op basis van de producten.`);
       } else {

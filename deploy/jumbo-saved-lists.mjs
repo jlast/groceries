@@ -49,14 +49,38 @@ export async function listSavedLists(client, input = {}) {
   return { ...pageResult(offset, result.items, result.total), lists: result.items.map(mapMetadata) };
 }
 
+const normalizedName = value => value.trim().toLocaleLowerCase("nl-NL");
+export async function resolveSavedListId(client, reference) {
+  // Jumbo's product-list endpoint requires an ObjectId, not a title such as "Bami".
+  // Resolve other references against actual account data before making that request.
+  if (/^[a-f\d]{24}$/i.test(reference)) return reference;
+  const matches = new Set();
+  for (const kind of ["CUSTOMER", "FAVORITE", "FOLLOWING"]) {
+    let offset = 0;
+    for (let page = 0; page < 10; page++) {
+      const result = await listSavedLists(client, { kind, offset, limit: 50 });
+      for (const list of result.lists) {
+        if (list.id === reference || normalizedName(list.title) === normalizedName(reference)) matches.add(list.id);
+      }
+      if (result.next_offset === null) break;
+      if (page === 9) throw new Error("Er zijn te veel lijstjes om op naam te zoeken. Kies de ID uit het lijstoverzicht.");
+      offset = result.next_offset;
+    }
+  }
+  if (matches.size === 0) throw new Error(`Geen opgeslagen Jumbo-lijstje gevonden met de naam ‘${reference}’. Vraag eerst het lijstoverzicht op.`);
+  if (matches.size > 1) throw new Error(`Meerdere Jumbo-lijstjes heten ‘${reference}’. Kies de juiste ID uit het lijstoverzicht.`);
+  return [...matches][0];
+}
+
 export async function getSavedList(client, input) {
   const { list_id, offset, limit } = pagination.extend({ list_id: z.string().min(1).max(200) }).parse(input);
-  const data = await client.executeGraphql(savedListQuery, { id: list_id, pagination: { offset, limit } }, "JUMBO_WEB-list");
+  const resolvedId = await resolveSavedListId(client, list_id);
+  const data = await client.executeGraphql(savedListQuery, { id: resolvedId, pagination: { offset, limit } }, "JUMBO_WEB-list");
   const result = z.object({ productListV2: metadata.extend({ items: z.array(item) }).nullable() }).parse(data).productListV2;
   if (!result) throw new Error("Dit Jumbo-lijstje bestaat niet of is niet toegankelijk.");
-  if (result.id !== list_id) throw new Error("Jumbo gaf een ander lijstje terug dan gevraagd.");
+  if (result.id !== resolvedId) throw new Error("Jumbo gaf een ander lijstje terug dan gevraagd.");
   return {
-    ...mapMetadata(result), ...pageResult(offset, result.items, result.productsCount),
+    ...mapMetadata(result), ...pageResult(offset, result.items, result.productsCount), requested_list: list_id,
     items: result.items.map(entry => ({
       id: entry.id ?? null, sku: entry.sku ?? entry.product?.sku ?? null,
       quantity: entry.quantity ?? null,
@@ -78,7 +102,7 @@ export function registerSavedListTools(server, client) {
     inputSchema: pagination.extend({ kind: z.enum(["CUSTOMER", "FAVORITE", "FOLLOWING"]).default("CUSTOMER") }),
   }, result(listSavedLists));
   server.registerTool("jumbo_get_saved_list", {
-    title: "Eén Jumbo-lijstje lezen", description: "Read products, pack sizes and quantities of one selected named list. Not a recipe or cooking instructions. Follow next_offset to read the entire list.",
+    title: "Eén Jumbo-lijstje lezen", description: "Read products, pack sizes and quantities of one selected named list. Pass the real list ID, or its exact title to resolve it. Follow next_offset using the returned canonical id.",
     annotations: { readOnlyHint: true }, inputSchema: pagination.extend({ list_id: z.string().min(1).max(200) }),
   }, result(getSavedList));
 }

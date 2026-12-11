@@ -89,6 +89,15 @@ test("an already imported list cannot be duplicated", async () => {
   await assert.rejects(chat("cook", "Importeer Mijn linzensoep", "2026-12-14", before.revision), /al geïmporteerd/);
   assert.deepEqual(readState(), before);
 });
+test("chat imports a list requested by name using the canonical ID returned by MCP", async () => {
+  const before = readState();
+  const id = "61bc6b555867da72f959880e";
+  mcpResponse = args => { assert.equal(args.arguments.list_id, "Bami"); return mcp({ ...page, id, title: "Bami", requested_list: "Bami" }); };
+  model((_request, turn) => turn === 0 ? completion([tool("get_jumbo_list", { list_id: "Bami", offset: 0 })]) : completion([tool("import_jumbo_recipe", { list_id: "Bami", recipe: { ...recipe, title: "Bami" } })]));
+  const result = await chat("cook", "Converteer Bami van het lijstje naar een recept voor vier personen", "2026-12-14", before.revision);
+  assert.ok(result.changed);
+  assert.equal(readState().recipes.find(item => item.title === "Bami")?.source?.id, id);
+});
 test("all pages of a selected list can be read before one import", async () => {
   const before = readState();
   mcpResponse = args => mcp({ ...page, total: 2, products_count: 2, offset: args.arguments.offset, next_offset: args.arguments.offset === 0 ? 1 : null, items: [{ ...page.items[0], id: `item${args.arguments.offset}` }] });
