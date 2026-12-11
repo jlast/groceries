@@ -60,7 +60,7 @@ jobs:
           for name in ('iss', 'aud', 'sub', 'repository', 'ref', 'environment'):
               if name in claims:
                   print(f'{name}: {claims[name]}', flush=True)
-          if claims.get('sub') != 'repo:jlast/groceries:environment:production':
+          if claims.get('sub') != 'repo:jlast@1931260/groceries@1492311374:environment:production':
               raise SystemExit('The actual OIDC subject differs from the AWS trust policy. Compare the sub value above.')
           PY
       - uses: actions/setup-node@v4

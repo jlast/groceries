@@ -108,7 +108,7 @@ In **Settings → Environments → production**, add:
 | Secret | `HOUSEHOLD_INVITE_CODE` | A long, random invitation code of your choice |
 | Secret | `OPENAI_API_KEY` | Optional OpenAI API key; required only for chat |
 
-Restrict this environment's deployment branches to **main**. The AWS role's OIDC trust must require audience `sts.amazonaws.com` and subject `repo:jlast/groceries:environment:production`. The workflow also rejects other branches and AWS accounts. The role currently uses the sandbox's `AdministratorAccess` policy so it can provision the infrastructure. No AWS access key or SSH key is needed.
+Restrict this environment's deployment branches to **main**. The AWS role's OIDC trust must require audience `sts.amazonaws.com` and subject `repo:jlast@1931260/groceries@1492311374:environment:production`. GitHub includes the owner and repository IDs in this repository's actual OIDC subject; use the complete value shown by the workflow's identity check. The workflow also rejects other branches and AWS accounts. The role currently uses the sandbox's `AdministratorAccess` policy so it can provision the infrastructure. No AWS access key or SSH key is needed.
 
 The production `AUTH_SECRET` is generated automatically and stays in AWS Secrets Manager. The local `.env.local` file and local SQLite data are not uploaded. The deployed website starts with a new household database. Changing the invite code does not remove existing members.
 
