@@ -124,8 +124,17 @@ export async function chat(memberId: string, text: string, week: string, revisio
     }
   }
   if (!finalMessage) throw new Error("Het lezen kostte te veel stappen. Vraag naar één lijstje tegelijk. Er is niets opgeslagen.");
+  // The model may use the general save tool after reading the chosen list.
+  // Route that single recipe through the same source-aware import validation.
+  const genericSaves = calls.filter(call => call.function.name === "save_recipe");
+  if (loadedLists.size === 1 && genericSaves.length === 1 && !calls.some(call => call.function.name === "import_jumbo_recipe")) {
+    const sourceId = loadedLists.keys().next().value;
+    calls = calls.map(call => call !== genericSaves[0] ? call : {
+      ...call, function: { name: "import_jumbo_recipe" as const, arguments: JSON.stringify({ list_id: sourceId, recipe: JSON.parse(call.function.arguments) }) },
+    });
+  }
   if (calls.filter(call => call.function.name === "import_jumbo_recipe").length > 1) throw new Error("Importeer één Jumbo-lijstje per keer. Er is niets opgeslagen.");
-  if ((loadedLists.size || calls.some(call => call.function.name === "import_jumbo_recipe")) && calls.some(call => call.function.name === "save_recipe")) throw new Error("Gebruik de importfunctie voor één Jumbo-lijstje, zodat de bron bewaard blijft. Er is niets opgeslagen.");
+  if ((loadedLists.size || calls.some(call => call.function.name === "import_jumbo_recipe")) && calls.some(call => call.function.name === "save_recipe")) throw new Error("Kies één Jumbo-lijstje om als recept op te slaan. Er is niets opgeslagen.");
   // Validate ALL proposed changes before applying any; stale revisions abort the entire turn.
   const changes = calls.map(call => {
     let args: unknown = JSON.parse(call.function.arguments);

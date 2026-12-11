@@ -123,11 +123,20 @@ test("bulk imports are rejected atomically", async () => {
   await assert.rejects(chat("cook", "Importeer alle lijstjes", "2026-12-14", before.revision), /één Jumbo-lijstje/);
   assert.deepEqual(readState(), before); assert.equal(mcpCalls.length, 0);
 });
-test("a source-aware import cannot be bypassed with the generic save tool", async () => {
+test("the generic save tool after reading one list is transparently treated as a source-aware import", async () => {
   const before = readState();
   mcpResponse = () => mcp(page);
   model((_request, turn) => turn === 0 ? completion([tool("get_jumbo_list", { list_id: "soup", offset: 0 })]) : completion([tool("save_recipe", recipe)]));
-  await assert.rejects(chat("cook", "Importeer mijn soep", "2026-12-14", before.revision), /bron bewaard blijft/);
+  const result = await chat("cook", "Importeer mijn soep", "2026-12-14", before.revision);
+  assert.ok(result.changed);
+  assert.equal(readState().recipes.length, before.recipes.length + 1);
+  assert.equal(readState().recipes.find(item => item.source?.id === "soup")?.source?.title, page.title);
+});
+test("the generic save fallback still rejects a partially read list without saving changes", async () => {
+  const before = readState();
+  mcpResponse = () => mcp({ ...page, total: 2, products_count: 2, next_offset: 1 });
+  model((_request, turn) => turn === 0 ? completion([tool("get_jumbo_list", { list_id: "soup", offset: 0 })]) : completion([tool("save_recipe", recipe)]));
+  await assert.rejects(chat("cook", "Importeer mijn soep", "2026-12-14", before.revision), /volledige gekozen/);
   assert.deepEqual(readState(), before);
 });
 test("a model repeatedly reading lists hits the round limit without changing recipes", async () => {

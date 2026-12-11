@@ -43,7 +43,7 @@ Hard monthly allowances default to **200,000 input tokens / 40,000 output tokens
 
 Uses [Robert-SD/jumbo-mcp](https://github.com/Robert-SD/jumbo-mcp), pinned in Compose to `7913bad2725b35b4c427425cce630102bc4bcb64` (v0.6.0).
 
-The AWS image adds two read-only saved-list tools through `deploy/jumbo-server.mjs`, reusing the upstream client and rotating token store. `jumbo_list_saved_lists` reads personal, favourite-product or followed/shared lists; `jumbo_get_saved_list` reads one selected list with pagination. Their GraphQL selections were observed in Jumbo's own `/lijstjes` frontend, rather than invented endpoints. The unmodified upstream Compose service does not include these additional tools.
+The AWS and Compose images add saved-list tools through `deploy/jumbo-server.mjs`, reusing the upstream client and rotating token store. `jumbo_list_saved_lists` reads personal, favourite-product or followed/shared lists; `jumbo_get_saved_list` reads one selected list with pagination. Their GraphQL selections were observed in Jumbo's own `/lijstjes` frontend, rather than invented endpoints. A separate `jumbo_sync_shopping_list` tool updates the app's quantity-bearing shopping-list rows through the upstream `EditShoppingListItems` operation. The shared Dockerfile uses a pinned `jumbo-source` build context; local builds need Docker BuildKit and Compose 2.17 or newer.
 
 ### Import named lists through the kitchen assistant
 
@@ -87,7 +87,8 @@ The Shopping screen displays transport connectivity and exposes live calls. “C
 
 The pinned server provides shopping-list writes and basket reads. It has **no basket-write, delivery-slot or order-submission tools**. Accordingly:
 
-- Sending items to the Jumbo list adds free-text quantity-bearing terms with upstream deduplication. It is not SKU matching, pack-size optimization, or basket synchronization. Changed quantities may need cleanup in Jumbo; we never silently remove your existing list entries.
+- Sending items to the Jumbo list adds or updates free-text quantity-bearing rows in place. Compatible ingredient quantities are combined, and remote row IDs are saved in `/data/weektable-list-sync.json` next to the rotating session. Unique legacy app rows are adopted. Repeated sends do not duplicate them, and changed amounts reset their Jumbo checkmark. Unrelated text and catalogue-linked rows are preserved. Ambiguous pre-existing duplicate text rows require cleanup rather than guessing which to overwrite. This is not SKU matching, pack-size optimization, or basket synchronization.
+- A successful send is confirmed by rereading Jumbo. Accepted writes that cannot yet be seen are checked again without replaying the mutation. The UI shows the returned list under **Teruggelezen bij Jumbo**; **Jumbo-lijst bekijken** rereads it independently. If an item appears there but not in the mobile app, compare after refreshing/reopening the Jumbo app and check that both use the same account.
 - Delivery settings are preferences, **not reservations**.
 - Product results are shown as the MCP's JSON payload for now; automatic product matching is not implemented.
 - The app links to Jumbo for checkout. It **cannot submit an order**. Both the HTTP API and MCP wrapper allowlist reject order/payment operations, even if a future server advertises them.
@@ -172,7 +173,7 @@ The workflow builds the MCP from pinned upstream commit `7913bad2725b35b4c427425
 5. Paste the copied session key into the hidden prompt and press Enter. It will not be echoed. The helper also accepts the complete `JUMBO_REFRESH_TOKEN=...` line from the login output. Do not pass the key as a shell argument or paste it into GitHub/chat.
 6. Reload the website, open **Boodschappenlijst → Huidig winkelmandje bekijken** to verify the live Jumbo login. Try product search next. Sending the shopping list is a separate explicit action.
 
-The helper stops the MCP before atomically installing the new session, then restarts the same container. It shares a lock with deployments and rejects replay of an already imported bootstrap token, preserving any later rotated session. Regular deployments never import old login credentials and do not replace the token file. No Jumbo login secret is needed in GitHub.
+The helper stops the MCP before atomically installing the new session, then restarts the same container. It shares a lock with deployments and rejects replay of an already imported bootstrap token, preserving any later rotated session. Regular deployments never import old login credentials and do not replace the token file or `weektable-list-sync.json`. No Jumbo login secret is needed in GitHub.
 
 If Jumbo reports `invalid_grant` or the session is revoked, repeat the local login to obtain a **new** session key and rerun the helper. If a deployment is in progress, wait for it to complete before connecting. The login helper only stores the session; the website's live basket read confirms whether Jumbo accepts it. The app can search products, read the basket and send items to the shopping list; basket writes, delivery reservation and checkout are not provided by the pinned MCP.
 
@@ -191,7 +192,7 @@ Use a Linux instance with Docker and the Compose plugin, a static IP and a domai
 
 Caddy provisions HTTPS. Production session cookies require HTTPS. The app binds port 3000 to host loopback only; the MCP is private to the container network. The database uses the `household-data` named volume. The health endpoint is `/api/health` and returns unavailable if production auth settings are incomplete.
 
-For containerized Jumbo, finish login locally with `JUMBO_TOKENS_FILE` pointing to an explicitly chosen file, and transfer that current token file securely to `/opt/weektable/data/jumbo/tokens.json`. Set the host directory/file permissions so only your deployment user and the MCP container can access them. Stop the local MCP before starting the remote one, to avoid competing token owners. Set `JUMBO_MCP_URL=http://jumbo:3000/mcp` and matching `JUMBO_MCP_TOKEN`, then:
+For containerized Jumbo, finish login locally with `JUMBO_TOKENS_FILE` pointing to an explicitly chosen file, and transfer that current token file securely to `/opt/weektable/data/jumbo/tokens.json`. The MCP runs as UID/GID 1000; give that user read/write ownership of the directory and restrict it to mode 700, with the token file at mode 600. Stop the local MCP before starting the remote one, to avoid competing token owners. Set `JUMBO_MCP_URL=http://jumbo:3000/mcp` and matching `JUMBO_MCP_TOKEN`, then:
 
 ```sh
 docker compose --profile jumbo up -d --build jumbo

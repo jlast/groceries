@@ -82,9 +82,8 @@ jobs:
           persist-credentials: false
       - name: Build the pinned Jumbo MCP image with saved-list tools
         run: |
-          cp deploy/jumbo-server.mjs deploy/jumbo-saved-lists.mjs data/jumbo-build/
           docker build --platform linux/amd64 --file deploy/jumbo.Dockerfile \
-            --tag "jumbo-build:$GITHUB_SHA" data/jumbo-build
+            --build-context jumbo-source=./data/jumbo-build --tag "jumbo-build:$GITHUB_SHA" .
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
