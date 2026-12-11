@@ -16,6 +16,7 @@ export const recipeSchema = z.object({
   ingredients: z.array(ingredientSchema).min(1).max(80),
   instructions: z.string().trim().min(1).max(12000),
   tags: z.array(z.string().max(40)).max(12).default([]),
+  source: z.object({ type: z.literal("jumbo-list"), id: z.string().min(1).max(200), title: z.string().max(200) }).optional(),
 });
 export const settingsSchema = z.object({
   name: z.string().trim().min(1).max(80),

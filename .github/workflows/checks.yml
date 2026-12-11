@@ -27,6 +27,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: node --check deploy/jumbo-server.mjs && node --check deploy/jumbo-saved-lists.mjs
       - run: npm run typecheck
       - run: npm test
       - run: npm run build

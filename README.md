@@ -25,7 +25,7 @@ The app works without an AI key or a Jumbo connection. Four editable starter rec
 - Week-scoped shopping checkmarks. A quantity change resets that generated item's checkmark. Preparation never duplicates manual additions.
 - Household settings: budget target, dietary preferences, servings, planning day/time, timezone and preferred delivery day/window.
 - Durable once-per-day scheduled preparation of **next week's local shopping draft**, using existing plans. Runs every minute while the single app server is online, including same-day catch-up after restart. Does not generate a meal plan or send anything to Jumbo automatically.
-- Optional AI chat: creates recipes, adds extras, schedules existing recipes individually or for a whole week. Changes are validated and saved atomically, with shared-edit revision checks.
+- Optional AI chat: creates recipes, adds extras, schedules existing recipes individually or for a whole week, and reads named Jumbo lists for individual recipe imports. Changes are validated and saved atomically, with shared-edit revision checks.
 - Optional Jumbo MCP: product search, live basket reads, and explicitly sending unchecked shopping items to the **Jumbo shopping list**.
 - Responsive phone/desktop layout, home-screen web manifest, Docker deployment, GitHub checks and manual AWS deployment workflow.
 
@@ -33,15 +33,29 @@ The app polls household state every 30 seconds; it is not a real-time collaborat
 
 ## AI configuration and cost
 
-Set `OPENAI_API_KEY` in `.env.local` (or `.env` for Docker). Default model: `gpt-4.1-mini`, configurable using `OPENAI_MODEL`. The app uses the OpenAI Chat Completions tool protocol; credentials never go to the browser. The provider receives your message, recent personal chat history, household preferences, recipe ingredient summaries, relevant plans and pantry data. It does not receive Jumbo credentials or other members' passwords.
+Set `OPENAI_API_KEY` in `.env.local` (or `.env` for Docker). Default model: `gpt-4.1-mini`, configurable using `OPENAI_MODEL`. The app uses the OpenAI Chat Completions tool protocol; credentials never go to the browser. The provider receives your message, recent personal chat history, household preferences, recipe ingredient summaries, relevant plans and pantry data, plus the names and product details of Jumbo lists you ask the assistant to read. It does not receive Jumbo credentials or other members' passwords.
 
-Arithmetic, pantry subtraction, manual changes, schedules and list generation do not use AI. There is one provider request per chat turn, limited context, and at most 4,096 generated tokens. Model tool calls are validated before any household change is saved. Chat currently does not call Jumbo; use the Shopping screen for that connection.
+Arithmetic, pantry subtraction, manual changes, schedules and list generation do not use AI. Ordinary chat uses one provider request; reading Jumbo lists can use up to four requests to feed tool results back to the model. Each request is limited to 4,096 generated tokens and separately counted against the household allowance. A turn is bounded to five tool calls and 55 seconds. Model tool calls are validated before any household change is saved. The assistant's Jumbo tools are read-only; sending shopping items to Jumbo remains an explicit action on the Shopping screen.
 
 Hard monthly allowances default to **200,000 input tokens / 40,000 output tokens**, shared across the household, resetting by UTC calendar month. Configure `AI_MONTHLY_INPUT_TOKENS` and `AI_MONTHLY_OUTPUT_TOKENS`. The app reserves a conservative allowance before each request and reconciles it to provider-reported usage. An uncertain network failure retains the reservation. These are **token ceilings, not a euro-denominated billing guarantee**. Set a monetary limit in your provider account too. Actual prices depend on your configured model.
 
 ## Connect Jumbo
 
 Uses [Robert-SD/jumbo-mcp](https://github.com/Robert-SD/jumbo-mcp), pinned in Compose to `7913bad2725b35b4c427425cce630102bc4bcb64` (v0.6.0).
+
+The AWS image adds two read-only saved-list tools through `deploy/jumbo-server.mjs`, reusing the upstream client and rotating token store. `jumbo_list_saved_lists` reads personal, favourite-product or followed/shared lists; `jumbo_get_saved_list` reads one selected list with pagination. Their GraphQL selections were observed in Jumbo's own `/lijstjes` frontend, rather than invented endpoints. The unmodified upstream Compose service does not include these additional tools.
+
+### Import named lists through the kitchen assistant
+
+After deploying the extended MCP, ask:
+
+1. **‘Laat mijn eigen en bewaarde Jumbo-lijstjes zien.’**
+2. **‘Lees het lijstje Linzensoep.’**
+3. **‘Importeer Linzensoep als recept voor vier personen. Gebruik 300 g linzen en stel een bereiding voor.’**
+
+The assistant reads actual list data and asks about missing quantities/servings. A Jumbo list contains products, pack sizes and shopping quantities, not a cooking method or necessarily the amounts used in a recipe. Suggested preparation is identified as assistant-generated. The original source list is left unchanged.
+
+One list can be imported per turn, after all its pages have been read. The source list ID and title are stored with the recipe, displayed as a **Jumbo-lijstje** badge, and preserved when editing it. Reimporting the same list is blocked while its recipe exists. Merely viewing lists does not change recipes. An unread, empty or partially read list cannot be imported. Jumbo authentication and API errors stop the import rather than creating a recipe from invented list data.
 
 ### Local MCP
 

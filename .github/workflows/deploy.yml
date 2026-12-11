@@ -74,11 +74,17 @@ jobs:
         run: python3 -m unittest discover -s deploy -p 'test_*.py' -v
       - name: Build the production image
         run: docker build --platform linux/amd64 -t "weektable-build:$GITHUB_SHA" .
-      - name: Build the pinned Jumbo MCP image
+      - uses: actions/checkout@v4
+        with:
+          repository: Robert-SD/jumbo-mcp
+          ref: 7913bad2725b35b4c427425cce630102bc4bcb64
+          path: data/jumbo-build
+          persist-credentials: false
+      - name: Build the pinned Jumbo MCP image with saved-list tools
         run: |
-          docker build --platform linux/amd64 --file - --tag "jumbo-build:$GITHUB_SHA" \
-            'https://github.com/Robert-SD/jumbo-mcp.git#7913bad2725b35b4c427425cce630102bc4bcb64' \
-            < deploy/jumbo.Dockerfile
+          cp deploy/jumbo-server.mjs deploy/jumbo-saved-lists.mjs data/jumbo-build/
+          docker build --platform linux/amd64 --file deploy/jumbo.Dockerfile \
+            --tag "jumbo-build:$GITHUB_SHA" data/jumbo-build
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
