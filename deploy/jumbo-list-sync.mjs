@@ -2,12 +2,13 @@ import { z } from "zod";
 import { readFile, writeFile, rename, mkdir, unlink } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
+import { getProducts, enrichShoppingList } from "./jumbo-products.mjs";
 
 const units = { g: ["g", 1], kg: ["g", 1000], ml: ["ml", 1], l: ["ml", 1000], pcs: ["pcs", 1], tsp: ["tsp", 1], tbsp: ["tbsp", 1] };
 const labels = { g: "g", ml: "ml", pcs: "stuks", tsp: "tl", tbsp: "el" };
 const legacyUnits = { g: "g", kg: "g", ml: "ml", l: "ml", stuks: "pcs", pcs: "pcs", tl: "tsp", tsp: "tsp", el: "tbsp", tbsp: "tbsp" };
-export const syncInputSchema = z.object({ items: z.array(z.object({ name: z.string().trim().min(1).max(120), amount: z.number().positive().max(100000), unit: z.enum(["g", "kg", "ml", "l", "pcs", "tsp", "tbsp"]) })).min(1).max(100) });
-const entrySchema = z.object({ id: z.string().nullable(), term: z.string() });
+export const syncInputSchema = z.object({ items: z.array(z.object({ name: z.string().trim().min(1).max(120), amount: z.number().positive().max(100000), unit: z.enum(["g", "kg", "ml", "l", "pcs", "tsp", "tbsp"]), sku: z.string().min(1).max(80).nullish().transform(value => value ?? null) })).min(1).max(100) });
+const entrySchema = z.object({ id: z.string().nullable(), term: z.string(), sku: z.string().nullish(), verified: z.boolean().optional() });
 const stateSchema = z.object({ version: z.literal(1), entries: z.record(z.string(), entrySchema) });
 const normalize = value => value.trim().toLowerCase().replace(/\s+/g, " ");
 const keyForTerm = term => {
@@ -35,7 +36,8 @@ function desiredItems(input) {
   for (const item of syncInputSchema.parse(input).items) {
     const [unit, factor] = units[item.unit];
     const key = `${normalize(item.name)}|${unit}`;
-    const existing = desired.get(key) ?? { key, name: item.name, amount: 0, unit };
+    const existing = desired.get(key) ?? { key, name: item.name, amount: 0, unit, sku: item.sku };
+    if (existing.sku !== item.sku) throw new Error(`Kies één Jumbo-product voor ‘${item.name}’.`);
     existing.amount += item.amount * factor;
     desired.set(key, existing);
   }
@@ -45,41 +47,58 @@ function uniqueCandidate(candidates, name) {
   if (candidates.length > 1) throw new Error(`Jumbo bevat meerdere tekstregels voor ‘${name}’. Verwijder de dubbele regels in Jumbo en verstuur de lijst opnieuw.`);
   return candidates[0] ?? null;
 }
+function findConfirmed(rows, item) {
+  const known = item.remote && rows.find(row => row.id === item.remote.id && (row.sku ?? null) === item.sku);
+  if (known) return known;
+  const candidates = rows.filter(row => row.id && (row.sku ?? null) === item.sku && (item.sku || row.term === item.term));
+  const exact = candidates.filter(row => row.term === item.term);
+  return uniqueCandidate(exact.length ? exact : candidates, item.name);
+}
+const isConfirmed = (row, item) => Boolean(row?.id && !row.completed && (row.sku ?? null) === item.sku && (item.sku || row.term === item.term));
 
 async function performSync(client, input, path, signal) {
   const desired = desiredItems(input);
+  const selectedSkus = desired.flatMap(item => item.sku ? [item.sku] : []);
+  if (new Set(selectedSkus).size !== selectedSkus.length) throw new Error("Hetzelfde Jumbo-product is voor meerdere boodschappen gekozen. Combineer die boodschappen of kies een ander product.");
+  const products = new Map();
+  for (let offset = 0; offset < selectedSkus.length; offset += 25) {
+    signal?.throwIfAborted();
+    for (const product of (await getProducts(client, { skus: selectedSkus.slice(offset, offset + 25) })).products) products.set(product.sku, product);
+  }
+  for (const item of desired) {
+    if (item.sku && !products.get(item.sku)?.is_available) throw new Error(`Het gekozen Jumbo-product voor ‘${item.name}’ is niet beschikbaar. Kies een ander product.`);
+  }
   const state = await loadState(path);
   signal?.throwIfAborted();
   const before = await client.getShoppingList();
   const targets = desired.map(item => {
     const linked = state.entries[item.key];
-    let remote = linked?.id ? before.items.find(row => row.id === linked.id && keyForTerm(row.term) === item.key) : null;
+    let remote = linked?.id ? before.items.find(row => row.id === linked.id && (keyForTerm(row.term) === item.key || (linked.sku && row.sku === linked.sku))) : null;
     if (!remote) {
       // Adopt the unique quantity-bearing free-text line written by earlier app versions.
       // Catalogue-linked products and other free-text entries are never claimed by name alone.
       const compatible = before.items.filter(row => row.id && row.sku == null && keyForTerm(row.term) === item.key);
       remote = uniqueCandidate(compatible, item.name);
     }
-    return { ...item, remote, changed: !remote || remote.term !== item.term || remote.completed };
+    if (!remote && item.sku) remote = uniqueCandidate(before.items.filter(row => row.id && row.sku === item.sku), item.name);
+    const sameVerifiedProduct = item.sku && remote?.sku === item.sku && linked?.verified && linked.term === item.term && linked.sku === item.sku;
+    return { ...item, remote, changed: !remote || (remote.sku ?? null) !== item.sku || (!sameVerifiedProduct && remote.term !== item.term) || remote.completed };
   });
   signal?.throwIfAborted();
   // Persist the intent before writing, so a response lost after an add can be reconciled on retry.
-  for (const item of targets) state.entries[item.key] = { id: item.remote?.id ?? null, term: item.term };
+  for (const item of targets) state.entries[item.key] = { id: item.remote?.id ?? null, term: item.term, sku: item.sku, verified: false };
   await saveState(path, state);
   const activated = !before.isActive;
   if (activated) await client.setShoppingListActive(true);
   const changes = targets.filter(item => item.changed);
   signal?.throwIfAborted();
   if (changes.length) await client.editShoppingListItems({ items: changes.map(item => ({
-    ...(item.remote ? { id: item.remote.id, sku: item.remote.sku } : {}), term: item.term, completed: false,
+    ...(item.remote ? { id: item.remote.id } : {}), sku: item.sku, term: item.term, completed: false,
   })) });
   let after = changes.length || activated ? await client.getShoppingList() : before;
   // Retry reads, not writes, while Jumbo makes an accepted update visible.
   for (let attempt = 0; attempt < 3; attempt++) {
-    const visible = after.isActive && targets.every(item => {
-      const candidates = item.remote ? after.items.filter(row => row.id === item.remote.id) : after.items.filter(row => row.id && row.sku == null && row.term === item.term);
-      return candidates.length === 1 && candidates[0].term === item.term && !candidates[0].completed;
-    });
+    const visible = after.isActive && targets.every(item => isConfirmed(findConfirmed(after.items, item), item));
     if (visible) break;
     signal?.throwIfAborted();
     await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
@@ -87,12 +106,10 @@ async function performSync(client, input, path, signal) {
   }
   if (!after.isActive) throw new Error("Jumbo heeft de lijst niet geactiveerd. Verstuur opnieuw om de lijst bij te werken.");
   const confirmed = targets.map(item => {
-    const remote = item.remote
-      ? after.items.find(row => row.id === item.remote.id)
-      : uniqueCandidate(after.items.filter(row => row.id && row.sku == null && row.term === item.term), item.name);
-    if (!remote?.id || remote.term !== item.term || remote.completed) throw new Error("Jumbo heeft niet alle hoeveelheden bevestigd. Verstuur opnieuw om de lijst bij te werken.");
-    state.entries[item.key] = { id: remote.id, term: remote.term };
-    return { id: remote.id, term: remote.term, previous_term: item.remote?.term ?? null, kind: !item.remote ? "added" : item.changed ? "updated" : "unchanged" };
+    const remote = findConfirmed(after.items, item);
+    if (!isConfirmed(remote, item)) throw new Error(item.sku ? "Jumbo heeft de productkeuze niet bevestigd. Verstuur opnieuw om de lijst bij te werken." : "Jumbo heeft niet alle hoeveelheden bevestigd. Verstuur opnieuw om de lijst bij te werken.");
+    state.entries[item.key] = { id: remote.id, term: item.term, sku: item.sku, verified: true };
+    return { id: remote.id, term: remote.term, sku: remote.sku, quantity_confirmed: remote.term === item.term, previous_term: item.remote?.term ?? null, kind: !item.remote ? "added" : item.changed ? "updated" : "unchanged" };
   });
   await saveState(path, state);
   return {
@@ -100,7 +117,8 @@ async function performSync(client, input, path, signal) {
     added: confirmed.filter(item => item.kind === "added"),
     updated: confirmed.filter(item => item.kind === "updated"),
     unchanged: confirmed.filter(item => item.kind === "unchanged"),
-    shopping_list: after,
+    shopping_list: await enrichShoppingList(client, after, products),
+    quantities_confirmed: confirmed.every(item => item.quantity_confirmed),
   };
 }
 

@@ -13,7 +13,7 @@ ENV NODE_ENV=production PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 JUMBO_TOKENS_FILE=/da
 COPY --from=builder /app/package.json /app/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts && mkdir /data && chown node:node /data
 COPY --from=builder /app/dist ./dist
-COPY deploy/jumbo-server.mjs deploy/jumbo-saved-lists.mjs deploy/jumbo-list-sync.mjs ./
+COPY deploy/jumbo-server.mjs deploy/jumbo-saved-lists.mjs deploy/jumbo-list-sync.mjs deploy/jumbo-products.mjs ./
 USER node
 HEALTHCHECK --interval=10s --timeout=5s --start-period=15s CMD node -e "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 ENTRYPOINT ["node", "jumbo-server.mjs"]

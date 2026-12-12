@@ -15,12 +15,19 @@ async function setup(rows: Row[] = []) {
   const writes: unknown[] = [];
   let active = true;
   let loseResponse = false;
+  let stripTerms = false;
+  const catalogue = new Map([
+    ["milk-sku", { sku: "milk-sku", title: "Jumbo Halfvolle Melk", packSizeDisplay: "1,5 l", image: null, price: { price: 179, promoPrice: null }, availability: { isAvailable: true } }],
+    ["tomato-sku", { sku: "tomato-sku", title: "Jumbo Snoeptomaten", packSizeDisplay: "500 g", image: null, price: { price: 249, promoPrice: null }, availability: { isAvailable: true } }],
+  ]);
   const client = {
+    executeGraphql: async (_query: string, variables: Record<string, string>) => Object.fromEntries(Object.values(variables).map((sku, index) => [`p${index}`, catalogue.get(sku) ?? null])),
     getShoppingList: async () => ({ isActive: active, items: structuredClone(items) }),
     setShoppingListActive: async (value: boolean) => { active = value; },
     editShoppingListItems: async (input: { items: { id?: string; term: string; sku?: string | null; completed: boolean }[] }) => {
       writes.push(structuredClone(input));
-      for (const change of input.items) {
+      for (const incoming of input.items) {
+        const change = stripTerms && incoming.sku ? { ...incoming, term: "" } : incoming;
         const existing = items.find(row => row.id === change.id);
         if (existing) Object.assign(existing, change);
         else items.push({ ...change, id: `row-${items.length + 1}`, sku: change.sku ?? null });
@@ -29,7 +36,7 @@ async function setup(rows: Row[] = []) {
       return structuredClone(items);
     },
   };
-  return { client, path, items, writes, loseNextResponse: () => { loseResponse = true; }, deactivate: () => { active = false; } };
+  return { client, path, items, writes, catalogue, stripProductTerms: () => { stripTerms = true; }, loseNextResponse: () => { loseResponse = true; }, deactivate: () => { active = false; } };
 }
 const milk = (amount: number) => ({ items: [{ name: "Melk", amount, unit: "l" }] });
 
@@ -113,4 +120,45 @@ test("a remote line manually repurposed for another product is not overwritten",
   await syncShoppingList(fixture.client, milk(2), fixture.path);
   assert.equal(fixture.items[0].term, "Koffie (2 stuks)");
   assert.equal(fixture.items.length, 2);
+});
+test("choosing a real SKU converts the existing text line in place and returns the product name", async () => {
+  const fixture = await setup([{ id: "legacy-tomatoes", term: "Snoeptomaten (500 g)", sku: null, completed: false }]);
+  const input = { items: [{ name: "Snoeptomaten", amount: 500, unit: "g", sku: "tomato-sku" }] };
+  const result = await syncShoppingList(fixture.client, input, fixture.path);
+  assert.equal(fixture.items.length, 1); assert.equal(fixture.items[0].id, "legacy-tomatoes");
+  assert.equal(fixture.items[0].sku, "tomato-sku"); assert.equal(result.updated.length, 1);
+  assert.equal(result.shopping_list.items[0].product?.title, "Jumbo Snoeptomaten");
+  await syncShoppingList(fixture.client, input, fixture.path);
+  assert.equal(fixture.writes.length, 1);
+});
+test("an already present selected SKU is reused rather than added a second time", async () => {
+  const fixture = await setup([{ id: "existing-milk", term: "", sku: "milk-sku", completed: false }]);
+  await syncShoppingList(fixture.client, { items: [{ name: "Melk", amount: 1, unit: "l", sku: "milk-sku" }] }, fixture.path);
+  assert.equal(fixture.items.length, 1); assert.equal(fixture.items[0].id, "existing-milk");
+});
+test("SKU-only responses confirm the product but never falsely confirm its quantity", async () => {
+  const fixture = await setup(); fixture.stripProductTerms();
+  const input = { items: [{ name: "Melk", amount: 1, unit: "l", sku: "milk-sku" }] };
+  const result = await syncShoppingList(fixture.client, input, fixture.path);
+  assert.equal(result.quantities_confirmed, false); assert.equal(fixture.items[0].term, "");
+  await syncShoppingList(fixture.client, input, fixture.path);
+  assert.equal(fixture.items.length, 1); assert.equal(fixture.writes.length, 1);
+});
+test("changing or clearing a product choice reuses its managed line", async () => {
+  const fixture = await setup();
+  const input = { items: [{ name: "Keuze", amount: 1, unit: "pcs", sku: "milk-sku" as string | null }] };
+  await syncShoppingList(fixture.client, input, fixture.path);
+  const id = fixture.items[0].id;
+  input.items[0].sku = "tomato-sku";
+  await syncShoppingList(fixture.client, input, fixture.path);
+  assert.equal(fixture.items[0].sku, "tomato-sku"); assert.equal(fixture.items[0].id, id);
+  input.items[0].sku = null;
+  await syncShoppingList(fixture.client, input, fixture.path);
+  assert.equal(fixture.items[0].sku, null); assert.equal(fixture.items.length, 1);
+});
+test("unknown and conflicting product choices are rejected before mutating Jumbo", async () => {
+  const fixture = await setup();
+  await assert.rejects(syncShoppingList(fixture.client, { items: [{ name: "Melk", amount: 1, unit: "l", sku: "invented" }] }, fixture.path), /niet beschikbaar/);
+  await assert.rejects(syncShoppingList(fixture.client, { items: [{ name: "Een", amount: 1, unit: "pcs", sku: "milk-sku" }, { name: "Twee", amount: 2, unit: "pcs", sku: "milk-sku" }] }, fixture.path), /meerdere boodschappen/);
+  assert.equal(fixture.writes.length, 0);
 });

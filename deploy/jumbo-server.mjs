@@ -2,6 +2,7 @@ import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 import { registerSavedListTools } from "./jumbo-saved-lists.mjs";
 import { registerListSyncTool } from "./jumbo-list-sync.mjs";
+import { registerProductTools } from "./jumbo-products.mjs";
 
 // Reuse the pinned upstream client, HTTP transport and rotating token store.
 const upstream = process.env.JUMBO_UPSTREAM_DIR
@@ -17,6 +18,7 @@ const running = await startHttpServer({
     const server = createServer(client);
     registerSavedListTools(server, client);
     registerListSyncTool(server, client);
+    registerProductTools(server, client);
     return server;
   },
 });

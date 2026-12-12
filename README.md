@@ -45,6 +45,14 @@ Uses [Robert-SD/jumbo-mcp](https://github.com/Robert-SD/jumbo-mcp), pinned in Co
 
 The AWS and Compose images add saved-list tools through `deploy/jumbo-server.mjs`, reusing the upstream client and rotating token store. `jumbo_list_saved_lists` reads personal, favourite-product or followed/shared lists; `jumbo_get_saved_list` reads one selected list with pagination. Their GraphQL selections were observed in Jumbo's own `/lijstjes` frontend, rather than invented endpoints. A separate `jumbo_sync_shopping_list` tool updates the app's quantity-bearing shopping-list rows through the upstream `EditShoppingListItems` operation. The shared Dockerfile uses a pinned `jumbo-source` build context; local builds need Docker BuildKit and Compose 2.17 or newer.
 
+### Choose actual Jumbo products
+
+In **Boodschappenlijst**, use **Jumbo-product kiezen** on an ingredient. The picker searches the live catalogue and shows real names, pack sizes, prices and availability. Choose a product; the server verifies its SKU with Jumbo and stores the choice for that ingredient and compatible unit, independent of the current quantity or week. **Ander Jumbo-product kiezen** changes it; **Alleen tekst gebruiken** clears it. These calls use MCP directly and do not consume GPT tokens.
+
+**Naar Jumbo-lijst sturen** sends the selected SKU through Jumbo's supported shopping-list edit operation, converting an existing app text row in place or reusing an existing entry for that exact selected SKU. Ingredients without a selection remain text rows. Existing SKU-only list entries are enriched with their catalogue names, so they normally appear as product names rather than `Product 753536PAK`.
+
+The requested ingredient amount remains explicit. Pack counts are not automatically calculated and this does not add anything to the basket. If Jumbo confirms a selected product but does not echo the quantity text, the UI says that quantities could not be confirmed rather than claiming that they were saved. Unknown/unavailable selections are rejected before writes. Choosing the same SKU for two different shopping ingredients requires resolving those competing quantities first.
+
 ### Import named lists through the kitchen assistant
 
 After deploying the extended MCP, ask:
@@ -87,10 +95,10 @@ The Shopping screen displays transport connectivity and exposes live calls. “C
 
 The pinned server provides shopping-list writes and basket reads. It has **no basket-write, delivery-slot or order-submission tools**. Accordingly:
 
-- Sending items to the Jumbo list adds or updates free-text quantity-bearing rows in place. Compatible ingredient quantities are combined, and remote row IDs are saved in `/data/weektable-list-sync.json` next to the rotating session. Unique legacy app rows are adopted. Repeated sends do not duplicate them, and changed amounts reset their Jumbo checkmark. Unrelated text and catalogue-linked rows are preserved. Ambiguous pre-existing duplicate text rows require cleanup rather than guessing which to overwrite. This is not SKU matching, pack-size optimization, or basket synchronization.
+- Sending items to the Jumbo list adds or updates quantity-bearing rows in place, optionally linked to explicitly selected SKUs. Compatible ingredient quantities are combined, and remote row IDs are saved in `/data/weektable-list-sync.json` next to the rotating session. Unique legacy app rows are adopted. Repeated sends do not duplicate them, and changed amounts reset their Jumbo checkmark. Unrelated entries are preserved. Ambiguous pre-existing duplicate text rows require cleanup rather than guessing which to overwrite. Automatic pack-size optimization and basket synchronization are not implemented.
 - A successful send is confirmed by rereading Jumbo. Accepted writes that cannot yet be seen are checked again without replaying the mutation. The UI shows the returned list under **Teruggelezen bij Jumbo**; **Jumbo-lijst bekijken** rereads it independently. If an item appears there but not in the mobile app, compare after refreshing/reopening the Jumbo app and check that both use the same account.
 - Delivery settings are preferences, **not reservations**.
-- Product results are shown as the MCP's JSON payload for now; automatic product matching is not implemented.
+- The per-ingredient picker provides explicit product selection; automatic product matching is not implemented. The separate generic search panel still exposes the MCP response for inspection.
 - The app links to Jumbo for checkout. It **cannot submit an order**. Both the HTTP API and MCP wrapper allowlist reject order/payment operations, even if a future server advertises them.
 
 The next integration milestone requires an authenticated Jumbo browser session to establish working basket mutations and delivery selection. No unsupported API mutations have been invented.

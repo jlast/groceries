@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { defaultSettings, legacyStarterRecipes, starterRecipes } from "./seed";
 import { shoppingForWeek, plusDays } from "./planning";
 import type { Meal, PantryItem, Recipe, Settings, ShoppingItem } from "./schema";
+import type { JumboProduct } from "./jumbo-products";
 
 const globalDb = globalThis as unknown as { weektableDb?: DatabaseSync };
 export function db() {
@@ -34,6 +35,7 @@ export type State = {
   settings: Settings; recipes: Recipe[]; meals: Meal[]; pantry: PantryItem[];
   manualItems: ShoppingItem[]; checked: Record<string, boolean>;
   lastPreparation: { at: string; week: string; source: string } | null;
+  jumboProducts?: Record<string, JumboProduct>;
 };
 export function readState(): State & { revision: number } {
   const row = db().prepare("SELECT * FROM state WHERE id=1").get() as { revision: number; data: string };

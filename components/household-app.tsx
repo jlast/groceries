@@ -4,13 +4,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowRight, BookOpen, CalendarDays, Check, CheckCheck, ChevronLeft, ChevronRight, CircleHelp, Clock3, CookingPot, ExternalLink, Leaf, LoaderCircle, LogOut, MessageCircle, Plus, Search, Send, Settings2, ShoppingBasket, Sparkles, Sprout, Trash2, Users, X } from "lucide-react";
 import type { State } from "@/lib/db";
 import type { Action } from "@/lib/actions";
-import type { Meal, Recipe } from "@/lib/schema";
-import { monday, plusDays, shoppingForWeek } from "@/lib/planning";
+import type { Ingredient, Meal, Recipe } from "@/lib/schema";
+import { ingredientKey, monday, plusDays, shoppingForWeek } from "@/lib/planning";
 import { ItemForm, Modal, RecipeForm, SettingsForm } from "./forms";
 import { dayLabels, mealLabels, numberLabel, unitLabels } from "@/lib/locale";
 import { jumboBasketSchema, type JumboBasketData } from "@/lib/jumbo-basket";
 import { JumboBasket } from "./jumbo-basket";
 import { jumboSyncNotice, jumboSyncResultSchema, jumboShoppingListSchema, type JumboShoppingList } from "@/lib/jumbo-sync";
+import { JumboProductPicker } from "./jumbo-product-picker";
 
 type Tab = "week" | "recipes" | "shopping" | "household";
 type AppState = State & { revision: number; member: { id: string; name: string }; members: { id: string; name: string }[]; messages: { id: number; role: string; content: string }[]; aiConfigured: boolean; aiModel: string; usage: { input: number; output: number }; aiLimits: { input: number; output: number } };
@@ -38,6 +39,7 @@ export default function HouseholdApp() {
   const [jumbo, setJumbo] = useState<JumboStatus | null>(null), [jumboError, setJumboError] = useState(""), [jumboBusy, setJumboBusy] = useState(false), [jumboResult, setJumboResult] = useState<unknown>(null), [productQuery, setProductQuery] = useState("");
   const [basket, setBasket] = useState<JumboBasketData | null>(null), [jumboOperationType, setJumboOperationType] = useState<JumboOperation["operation"] | null>(null);
   const [jumboList, setJumboList] = useState<JumboShoppingList | null>(null);
+  const [productItem, setProductItem] = useState<Ingredient | null>(null);
   const basketRef = useRef<HTMLDivElement>(null);
   const chatEnd = useRef<HTMLDivElement>(null);
   const dialogRevision = useRef<number | undefined>(undefined);
@@ -46,9 +48,9 @@ export default function HouseholdApp() {
   useEffect(() => { setChatOpen(window.matchMedia("(min-width: 1051px)").matches); }, []);
   useEffect(() => { dialogRevision.current = dialog ? data?.revision : undefined; }, [dialog]);
   useEffect(() => {
-    const timer = setInterval(() => { if (document.visibilityState === "visible" && tab !== "household" && !dialog && !busy && !chatBusy) refresh().catch(() => {}); }, 30000);
+    const timer = setInterval(() => { if (document.visibilityState === "visible" && tab !== "household" && !dialog && !productItem && !busy && !chatBusy) refresh().catch(() => {}); }, 30000);
     return () => clearInterval(timer);
-  }, [refresh, dialog, busy, chatBusy, tab]);
+  }, [refresh, dialog, productItem, busy, chatBusy, tab]);
   useEffect(() => { request("/api/jumbo").then(setJumbo).catch(e => setJumboError(e.message)); }, []);
   useEffect(() => { chatEnd.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }); }, [data?.messages.length, chatBusy]);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(""), 5000); return () => clearTimeout(timer); }, [notice]);
@@ -87,6 +89,12 @@ export default function HouseholdApp() {
     catch (e) { setJumboError(e instanceof Error ? e.message : "Het verzoek aan Jumbo is niet gelukt."); }
     finally { setJumboBusy(false); }
   }
+  async function chooseProduct(sku: string | null, revision: number) {
+    if (!productItem) return;
+    await request("/api/jumbo", { operation: "selectProduct", ingredient: { name: productItem.name, unit: productItem.unit }, sku, revision });
+    await refresh(); setProductItem(null);
+    setNotice(sku ? "Jumbo-product gekozen. Je keuze wordt gebruikt bij het versturen." : "Productkoppeling verwijderd. Deze boodschap wordt als tekst verstuurd.");
+  }
 
   if (!data) return <main className="loading-screen"><span className="brand"><Leaf />weektable.</span>{error ? <><p className="error">{error}</p><button className="button" onClick={() => refresh().catch(e => setError(e.message))}>Opnieuw proberen</button></> : <LoaderCircle className="spin" />}</main>;
   const days = Array.from({ length: 7 }, (_, i) => plusDays(week, i));
@@ -122,7 +130,7 @@ export default function HouseholdApp() {
       {tab === "shopping" && <div className="shopping-layout"><div>
         <section className="panel shopping-panel"><div className="section-heading"><div><h2>Ingrediënten voor deze week <span className="pill muted">{shopping.length}</span></h2><p>{completed ? `${completed} afgevinkt · ` : ""}Berekend op basis van maaltijden, voorraad en vaste weekboodschappen.</p></div><button className="button small" onClick={() => setDialog({ kind: "item", pantry: false })}><Plus size={15} />Product toevoegen</button></div>
           {shopping.length === 0 ? <div className="empty-state"><ShoppingBasket size={32} /><h3>Een frisse start voor je lijst.</h3><p>Plan een maaltijd of voeg vaste boodschappen toe.<br />Wij verzamelen hier de ingrediënten.</p><button className="button small" onClick={() => setTab("week")}>Plan iets lekkers<ArrowRight size={15} /></button></div> : <div className="shopping-items">{shopping.map(item => <div className={`shopping-item ${item.completed ? "completed" : ""}`} key={item.id}>
-            <button className="check-button" aria-label={`${item.name} ${item.completed ? "weer op de lijst zetten" : "afvinken"}`} disabled={busy} onClick={() => change({ type: "checkItem", id: item.id, week, completed: !item.completed })}>{item.completed && <Check size={14} />}</button><div><strong>{item.name}</strong><small>{item.sources.join(" · ")}</small></div><span className="quantity">{numberLabel(item.amount)} {unitLabels[item.unit]}</span>{item.manual && <button className="icon-button" aria-label={`${item.name} verwijderen`} disabled={busy} onClick={() => change({ type: "deleteItem", id: item.id })}><X size={14} /></button>}</div>)}</div>}
+            <button className="check-button" aria-label={`${item.name} ${item.completed ? "weer op de lijst zetten" : "afvinken"}`} disabled={busy} onClick={() => change({ type: "checkItem", id: item.id, week, completed: !item.completed })}>{item.completed && <Check size={14} />}</button><div><strong>{item.name}</strong><small>{item.sources.join(" · ")}</small>{data.jumboProducts?.[ingredientKey(item)] && <small className="selected-jumbo-product"><ShoppingBasket size={12} />{data.jumboProducts[ingredientKey(item)].title}</small>}<button type="button" className="text-button item-product-button" aria-label={`Jumbo-product kiezen voor ${item.name}`} disabled={!jumbo?.connected || busy || jumboBusy} onClick={() => setProductItem(item)}>{data.jumboProducts?.[ingredientKey(item)] ? "Ander Jumbo-product kiezen" : "Jumbo-product kiezen"}</button></div><span className="quantity">{numberLabel(item.amount)} {unitLabels[item.unit]}</span>{item.manual && <button className="icon-button" aria-label={`${item.name} verwijderen`} disabled={busy} onClick={() => change({ type: "deleteItem", id: item.id })}><X size={14} /></button>}</div>)}</div>}
           <div className="list-footer"><span><Users size={14} />Gedeelde lijst · Bijgewerkt voor je hele huishouden</span><button className="text-button inline" disabled={busy} onClick={() => { change({ type: "prepare", week }); }}>Lijst bijwerken<ArrowDown size={14} /></button></div>
         </section>
         <section className="panel pantry-panel"><div className="section-heading"><div><h2>Al in huis</h2><p>Je voorraad wordt van de lijst afgetrokken.</p></div><button className="button small" onClick={() => setDialog({ kind: "item", pantry: true })}><Plus size={15} />Voorraad toevoegen</button></div>{!data.pantry.length && <p className="form-note">Voeg ingrediënten toe die je al hebt, zodat je ze niet dubbel koopt.</p>}{data.pantry.map(item => <div className="pantry-item" key={item.id}><Leaf size={15} /><strong>{item.name}</strong><span>{numberLabel(item.amount)} {unitLabels[item.unit]}</span><button className="icon-button" aria-label={`${item.name} uit de voorraad verwijderen`} disabled={busy} onClick={() => change({ type: "deletePantry", id: item.id })}><X size={14} /></button></div>)}</section>
@@ -132,7 +140,7 @@ export default function HouseholdApp() {
           <div className="connection-help"><CircleHelp size={16} /><span>{jumbo?.connected ? "De MCP kan je winkelmandje uitlezen en je boodschappenlijst aanvullen. Het winkelmandje aanpassen en bezorging reserveren zijn nog niet beschikbaar." : "Verbind de MCP via JUMBO_MCP_URL en JUMBO_MCP_TOKEN in je serveromgeving."}</span></div>
           <button className="button full" disabled={!jumbo?.connected || jumboBusy} onClick={() => jumboOperation({ operation: "list" })}>{jumboBusy && jumboOperationType === "list" ? <LoaderCircle size={14} className="spin" /> : <ShoppingBasket size={14} />}Jumbo-lijst bekijken</button>
           {jumboError && ["syncList", "list"].includes(jumboOperationType ?? "") && <p className="error form-note" role="alert">{jumboError}</p>}
-          {jumboList && <div className="jumbo-confirmed-list"><h3>Teruggelezen bij Jumbo</h3><p>{jumboList.isActive ? "Je actieve boodschappenlijst" : "Deze boodschappenlijst is niet actief"}</p>{jumboList.items.length ? <ul>{jumboList.items.map((item, index) => <li key={item.id ?? index} className={item.completed ? "is-completed" : ""}><Check size={13} aria-hidden="true" /><span>{item.term || `Product ${item.sku ?? "zonder naam"}`}{item.completed && <small> · afgevinkt</small>}</span></li>)}</ul> : <p>Jumbo geeft een lege lijst terug.</p>}</div>}
+          {jumboList && <div className="jumbo-confirmed-list"><h3>Teruggelezen bij Jumbo</h3><p>{jumboList.isActive ? "Je actieve boodschappenlijst" : "Deze boodschappenlijst is niet actief"}</p>{jumboList.product_lookup_failed && <p>Niet alle productnamen konden worden opgehaald.</p>}{jumboList.items.length ? <ul>{jumboList.items.map((item, index) => <li key={item.id ?? index} className={item.completed ? "is-completed" : ""}><Check size={13} aria-hidden="true" /><span>{item.product?.title || item.term || `Product ${item.sku ?? "zonder naam"}`}{item.product && item.term && item.term !== item.product.title && <small className="jumbo-product-note">{item.term}</small>}{item.completed && <small> · afgevinkt</small>}</span></li>)}</ul> : <p>Jumbo geeft een lege lijst terug.</p>}</div>}
         </section>
         <section className="panel delivery-panel"><span className="eyebrow">JE BEZORGVOORKEUR</span><h3>{dayLabels[data.settings.deliveryDay]} · {data.settings.deliveryWindow}</h3><span className="pill muted">Niet gereserveerd</span><p>Een voorkeur voor je planning. Kies en bevestig een beschikbaar tijdvak bij Jumbo.</p><button className="text-button inline" onClick={() => setTab("household")}>Voorkeur aanpassen<ArrowRight size={14} /></button></section>
       </div>
@@ -163,6 +171,7 @@ export default function HouseholdApp() {
         <form onSubmit={e => { e.preventDefault(); sendChat(); }}><textarea aria-label="Bericht aan je keukenassistent" placeholder="Wat eten we deze week?" value={chatText} maxLength={3000} rows={2} onChange={e => setChatText(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat(); } }} /><div><span>Recepten, maaltijden en extra boodschappen</span><button className="send-button" aria-label="Bericht versturen" disabled={chatBusy || !chatText.trim() || !data.aiConfigured}>{chatBusy ? <LoaderCircle size={16} className="spin" /> : <Send size={16} />}</button></div></form><p><Check size={12} />Deze assistent plaatst geen bestellingen.</p>
       </div></aside>}
     <nav className="mobile-nav">{nav.map(n => <button key={n.id} className={tab === n.id ? "active" : ""} onClick={() => { setTab(n.id); setChatOpen(false); }}><n.icon size={20} /><span>{n.id === "household" ? "Instellingen" : n.label}</span></button>)}<button className={chatOpen ? "active" : ""} onClick={() => setChatOpen(!chatOpen)}><MessageCircle size={20} /><span>Assistent</span></button></nav>
+    {productItem && <JumboProductPicker item={productItem} selected={data.jumboProducts?.[ingredientKey(productItem)]} revision={data.revision} select={chooseProduct} close={() => setProductItem(null)} />}
     {dialog && <Modal title={dialog.kind === "recipe" ? dialog.recipe ? "Een recept om te bewaren." : "Voeg een nieuwe favoriet toe." : dialog.kind === "meal" ? "Tijd voor een lekkere maaltijd." : dialog.pantry ? "Al in de voorraadkast." : "Iets extra’s voor de lijst."} close={() => setDialog(null)}>
       {error && <p className="error" role="alert">{error}</p>}{dialog.kind === "recipe" && <RecipeForm recipe={dialog.recipe} save={save} busy={busy} />}{dialog.kind === "item" && <ItemForm pantry={dialog.pantry} save={save} busy={busy} />}
       {dialog.kind === "meal" && <form className="stack-form" onSubmit={async e => { e.preventDefault(); const f = new FormData(e.currentTarget); await save({ type: "meal", meal: { id: dialog.meal?.id || undefined, date: String(f.get("date")), slot: f.get("slot") as Meal["slot"], recipeId: String(f.get("recipe")), servings: Number(f.get("servings")) } }); }}>
