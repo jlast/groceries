@@ -1,0 +1,75 @@
+import { test, expect } from "@playwright/test";
+import { menuProfile, weekday } from "../lib/delivery";
+import { plusDays } from "../lib/planning";
+
+test("configure a Thursday delivery week, fill dinners and choose an unsaved recipe proposal", async ({ page }) => {
+  const origin = "http://127.0.0.1:3100";
+  const registration = await page.request.post("/api/auth", { headers: { Origin: origin }, data: { mode: "register", name: "Menu Cook", password: "a-good-long-test-password", invite: "e2e-household-invite" } });
+  expect(registration.ok()).toBe(true);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Huishouden", exact: true }).first().click();
+  const closeAssistant = page.getByRole("button", { name: "Assistent sluiten" });
+  if (await closeAssistant.isVisible()) await closeAssistant.click();
+  await page.getByLabel("Gewenste bezorgdag").selectOption("4");
+  await page.getByLabel("Menu en boodschappen voorbereiden op").selectOption("3");
+  await page.getByLabel("Standaardaantal porties").fill("4");
+  await page.getByLabel("Eetvoorkeuren en dieetwensen").fill("Vegetarisch, geen kip");
+  await page.getByRole("checkbox", { name: "Avondmenu automatisch invullen", exact: true }).check();
+  await page.getByRole("button", { name: "Instellingen opslaan", exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("Opgeslagen");
+  let initial = await (await page.request.get("/api/state")).json();
+  expect(initial.settings.menuAutomationEnabled).toBe(true); expect(initial.settings.deliveryDay).toBe(4);
+  const { menuAutomationEnabled: _newSetting, ...oldClientSettings } = initial.settings;
+  const oldClientSave = await page.request.post("/api/state", { headers: { Origin: origin }, data: { revision: initial.revision, action: { type: "settings", settings: oldClientSettings } } });
+  expect(oldClientSave.ok()).toBe(true);
+  initial = await (await page.request.get("/api/state")).json();
+  expect(initial.settings.menuAutomationEnabled).toBe(true);
+  let generatedWeek = "", generated = false, accepted = false;
+  const proposalRecipe = { id: "accepted-menu-recipe", title: "Pompoencurry uit het weekmenu", meal: "dinner", servings: 4, minutes: 25, ingredients: [{ name: "Pompoen", amount: 500, unit: "g" }], instructions: "Rooster de pompoen en maak er een curry van.", tags: ["Vegetarisch"] };
+  await page.route("**/api/state", async route => {
+    if (route.request().method() === "POST") {
+      const body = route.request().postDataJSON();
+      if (body.action.type !== "acceptMenuProposal") return route.continue();
+      expect(body.action.id).toBe("menu-proposal-1"); accepted = true;
+      return route.fulfill({ json: { revision: initial.revision + 2 } });
+    }
+    const response = await route.fetch(); const data = await response.json();
+    const drafts = generated ? Array.from({ length: 6 }, (_, index) => ({
+      id: `menu-proposal-${index + 1}`, week: generatedWeek, date: plusDays(generatedWeek, index + 1), profile: menuProfile(data.settings),
+      recipe: { ...proposalRecipe, title: index ? `Groentevoorstel ${index + 1}` : proposalRecipe.title }, reason: "Vegetarisch voorstel voor een nog lege avond.",
+    })).filter(item => !accepted || item.id !== "menu-proposal-1") : [];
+    await route.fulfill({ json: {
+      ...data, aiConfigured: true, revision: initial.revision + (generated ? 1 : 0) + (accepted ? 1 : 0),
+      recipes: accepted ? [...data.recipes, proposalRecipe] : data.recipes,
+      meals: [...data.meals, ...(generated ? [{ id: "planned-menu", date: generatedWeek, slot: "dinner", recipeId: "lemon-pasta", servings: 4 }] : []), ...(accepted ? [{ id: "accepted-menu", date: plusDays(generatedWeek, 1), slot: "dinner", recipeId: proposalRecipe.id, servings: 4 }] : [])],
+      menuProposals: drafts,
+      menuRuns: generated ? [{ week: generatedWeek, status: "completed", started_at: new Date().toISOString(), finished_at: new Date().toISOString(), attempts: 1, lease_until: 0, source: "manual", message: "Menu samengesteld" }] : [],
+    } });
+  });
+  await page.route("**/api/menu", async route => {
+    const body = route.request().postDataJSON();
+    expect(weekday(body.week)).toBe(4); generatedWeek = body.week; generated = true;
+    await route.fulfill({ json: { week: generatedWeek, planned: 1, proposed: 6, message: "1 avond ingepland · 6 nieuwe receptvoorstellen." } });
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "Onze week", exact: true }).first().click();
+  if (await closeAssistant.isVisible()) await closeAssistant.click();
+  await page.getByRole("button", { name: "Volgende week", exact: true }).click();
+  await expect(page.locator(".day-heading").first()).toContainText("do");
+  await expect(page.locator(".day-heading").last()).toContainText("wo");
+  const menu = page.getByRole("region", { name: "Je avondmenu" });
+  await menu.getByRole("button", { name: "Vul lege dagen", exact: true }).click();
+  await expect(menu.getByText("1 van de 7 avonden ingepland · 6 receptvoorstellen")).toBeVisible();
+  await expect(menu.getByRole("heading", { name: proposalRecipe.title })).toBeVisible();
+  await page.getByRole("button", { name: "Boodschappenlijst" }).first().click();
+  await expect(page.locator(".shopping-items").getByText("Pompoen", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Onze week", exact: true }).first().click();
+  await menu.locator(".menu-proposal").first().getByRole("button", { name: "Bewaar en plan in" }).click();
+  await expect(menu.getByText("2 van de 7 avonden ingepland · 5 receptvoorstellen")).toBeVisible();
+  await page.getByRole("button", { name: "Boodschappenlijst" }).first().click();
+  await expect(page.locator(".shopping-items").getByText("Pompoen", { exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("navigation").last().getByRole("button", { name: "Onze week", exact: true }).click();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await menu.locator(".menu-proposal").first().screenshot({ path: "test-results/menu-proposal-mobile.png" });
+});

@@ -20,11 +20,12 @@ The app works without an AI key or a Jumbo connection. Four editable starter rec
 
 - Separate household-member logins, salted scrypt passwords, signed HTTP-only sessions, and a shared household.
 - Recipe creation, editing and deletion; structured ingredients, servings, minutes, instructions, and tags.
-- A weekly breakfast/lunch/dinner/snack planner with serving adjustments.
+- A delivery-week breakfast/lunch/dinner/snack planner with serving adjustments: Thursday delivery means Thursday through Wednesday.
 - Automatic ingredient aggregation, compatible unit conversion, pantry subtraction, recurring weekly essentials, and household additions.
 - Week-scoped shopping checkmarks. A quantity change resets that generated item's checkmark. Preparation never duplicates manual additions.
 - Household settings: budget target, dietary preferences, servings, planning day/time, timezone and preferred delivery day/window.
-- Durable once-per-day scheduled preparation of **next week's local shopping draft**, using existing plans. Runs every minute while the single app server is online, including same-day catch-up after restart. Does not generate a meal plan or send anything to Jumbo automatically.
+- Optional automatic dinner-menu generation at the household's planning day/time, using suitable saved recipes and leaving shortages as new recipe proposals. Existing meals stay in place; drafts enter the recipe book and shopping list only after choosing **Bewaar en plan in**.
+- Durable preparation of the upcoming delivery period's local shopping draft. The scheduler checks every minute while the app server is online and catches up on missed planning times before the delivery date.
 - Optional AI chat: creates recipes, adds extras, schedules existing recipes individually or for a whole week, and reads named Jumbo lists for individual recipe imports. Changes are validated and saved atomically, with shared-edit revision checks.
 - Optional Jumbo MCP: product search, live basket reads, and explicitly sending unchecked shopping items to the **Jumbo shopping list**.
 - Responsive phone/desktop layout, home-screen web manifest, Docker deployment, GitHub checks and manual AWS deployment workflow.
@@ -35,9 +36,21 @@ The app polls household state every 30 seconds; it is not a real-time collaborat
 
 Set `OPENAI_API_KEY` in `.env.local` (or `.env` for Docker). Default model: `gpt-4.1-mini`, configurable using `OPENAI_MODEL`. The app uses the OpenAI Chat Completions tool protocol; credentials never go to the browser. The provider receives your message, recent personal chat history, household preferences, recipe ingredient summaries, relevant plans and pantry data, plus the names and product details of Jumbo lists you ask the assistant to read. It does not receive Jumbo credentials or other members' passwords.
 
-Arithmetic, pantry subtraction, manual changes, schedules and list generation do not use AI. Ordinary chat uses one provider request; reading Jumbo lists can use up to four requests to feed tool results back to the model. Each request is limited to 4,096 generated tokens and separately counted against the household allowance. A turn is bounded to five tool calls and 55 seconds. Model tool calls are validated before any household change is saved. The assistant's Jumbo tools are read-only; sending shopping items to Jumbo remains an explicit action on the Shopping screen.
+Ingredient arithmetic, pantry subtraction, manual changes and shopping-list calculations do not use AI. Ordinary chat uses one provider request; reading Jumbo lists can use up to four requests to feed tool results back to the model. Each chat request is limited to 4,096 generated tokens and separately counted against the household allowance. A turn is bounded to five tool calls and 55 seconds. Model tool calls are validated before any household change is saved. The assistant's Jumbo tools are read-only; sending shopping items to Jumbo remains an explicit action on the Shopping screen.
+
+Dinner-menu generation uses one structured AI request, bounded to 6,000 output tokens and 50 seconds, against the same household limits. It sends eating preferences, servings, saved dinner-recipe summaries and relevant planned meals. It assesses every available candidate from its ingredients and tags; it does not rely on a vegetarian tag alone. New suggestions are drafts, not automatically saved recipes.
 
 Hard monthly allowances default to **200,000 input tokens / 40,000 output tokens**, shared across the household, resetting by UTC calendar month. Configure `AI_MONTHLY_INPUT_TOKENS` and `AI_MONTHLY_OUTPUT_TOKENS`. The app reserves a conservative allowance before each request and reconciles it to provider-reported usage. An uncertain network failure retains the reservation. These are **token ceilings, not a euro-denominated billing guarantee**. Set a monetary limit in your provider account too. Actual prices depend on your configured model.
+
+## Automatic evening menus and delivery weeks
+
+In **Huishouden**, set **Gewenste bezorgdag**, eating preferences and standard servings. The calendar and shopping list now cover seven days from that delivery day. With Thursday delivery, both run Thursday through Wednesday; previous meals keep their actual dates and historical shopping checkmarks are retained under their original periods rather than copied to a different week.
+
+To automate planning, enable **Avondmenu automatisch invullen** and choose a planning day/time, for example Wednesday at 18:00 for the coming Thursday. The separate shopping-draft toggle remains available. Menu automation defaults to off for existing households. A planning time on the delivery day itself targets the following delivery week. Times use the household timezone, including DST. After a restart, a missed plan is caught up only while its delivery date is still in the future.
+
+Use **Onze week → Vul lege dagen** to generate immediately for the selected period. Navigate with **Volgende week** when preparing the next delivery. Only coming empty dinner slots are considered; existing meals, other meal slots and current proposals are preserved. Suitable saved recipes are used at most once in the period. When too few are available, the remaining dates receive proposals with explicit portions, ingredients and preparation. **Bewaar en plan in** atomically saves that recipe and its dinner slot; **Voorstel overslaan** removes a draft. Proposed ingredients are excluded from groceries until acceptance. Changes to preferences, servings or delivery configuration invalidate old drafts.
+
+The panel shows dinner/proposal counts, the automatic schedule, last completion and failures. Missing credentials, quota limits, invalid model output and concurrent household edits preserve the existing menu. Shared token accounting is used by chat and menu generation. A durable per-period lease prevents concurrent generation. A successful scheduled run is not repeated; failures retry at most three times, at least 15 minutes apart. Manual generation can be retried explicitly. An expired running lease can recover after a restart. No SQLite transaction is held during the AI request; meals, proposals and success status are committed together after checking the original household revision.
 
 ## Connect Jumbo
 

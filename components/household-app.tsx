@@ -5,7 +5,10 @@ import { ArrowDown, ArrowRight, BookOpen, CalendarDays, Check, CheckCheck, Chevr
 import type { State } from "@/lib/db";
 import type { Action } from "@/lib/actions";
 import type { Ingredient, Meal, Recipe } from "@/lib/schema";
-import { ingredientKey, monday, plusDays, shoppingForWeek } from "@/lib/planning";
+import { ingredientKey, plusDays, shoppingForWeek } from "@/lib/planning";
+import { deliveryWeekStart, localDateTime } from "@/lib/delivery";
+import type { MenuRun } from "@/lib/menu-schema";
+import { MenuPlanningPanel } from "./menu-planning-panel";
 import { ItemForm, Modal, RecipeForm, SettingsForm } from "./forms";
 import { dayLabels, mealLabels, numberLabel, unitLabels } from "@/lib/locale";
 import { jumboBasketSchema, type JumboBasketData } from "@/lib/jumbo-basket";
@@ -14,7 +17,7 @@ import { jumboSyncNotice, jumboSyncResultSchema, jumboShoppingListSchema, type J
 import { JumboProductPicker } from "./jumbo-product-picker";
 
 type Tab = "week" | "recipes" | "shopping" | "household";
-type AppState = State & { revision: number; member: { id: string; name: string }; members: { id: string; name: string }[]; messages: { id: number; role: string; content: string }[]; aiConfigured: boolean; aiModel: string; usage: { input: number; output: number }; aiLimits: { input: number; output: number } };
+type AppState = State & { revision: number; member: { id: string; name: string }; members: { id: string; name: string }[]; messages: { id: number; role: string; content: string }[]; aiConfigured: boolean; aiModel: string; usage: { input: number; output: number }; aiLimits: { input: number; output: number }; menuRuns?: MenuRun[] };
 type JumboStatus = { connected: boolean; configured: boolean; tools: string[] };
 type JumboOperation = { operation: "basket" | "list" } | { operation: "search"; query: string } | { operation: "syncList"; week: string; revision: number };
 type Dialog = { kind: "recipe"; recipe?: Recipe } | { kind: "meal"; date: string; slot: Meal["slot"]; meal?: Meal } | { kind: "item"; pantry: boolean } | null;
@@ -32,7 +35,8 @@ async function request(path: string, body?: unknown) {
 }
 
 export default function HouseholdApp() {
-  const [data, setData] = useState<AppState | null>(null), [tab, setTab] = useState<Tab>("week"), [week, setWeek] = useState(monday());
+  const [data, setData] = useState<AppState | null>(null), [tab, setTab] = useState<Tab>("week"), [selectedWeek, setWeek] = useState<string | null>(null);
+  const week = selectedWeek ?? deliveryWeekStart(new Date(), data?.settings.deliveryDay ?? 1, data?.settings.timezone ?? "Europe/Amsterdam");
   const [dialog, setDialog] = useState<Dialog>(null), [error, setError] = useState(""), [notice, setNotice] = useState(""), [busy, setBusy] = useState(false);
   const [chatOpen, setChatOpen] = useState(true), [chatText, setChatText] = useState(""), [chatBusy, setChatBusy] = useState(false), [chatError, setChatError] = useState("");
   const [recipeSearch, setRecipeSearch] = useState(""), [recipeFilter, setRecipeFilter] = useState("all");
@@ -40,6 +44,8 @@ export default function HouseholdApp() {
   const [basket, setBasket] = useState<JumboBasketData | null>(null), [jumboOperationType, setJumboOperationType] = useState<JumboOperation["operation"] | null>(null);
   const [jumboList, setJumboList] = useState<JumboShoppingList | null>(null);
   const [productItem, setProductItem] = useState<Ingredient | null>(null);
+  const [menuBusy, setMenuBusy] = useState(false), [menuError, setMenuError] = useState("");
+  const [menuRequestWeek, setMenuRequestWeek] = useState<string | null>(null);
   const basketRef = useRef<HTMLDivElement>(null);
   const chatEnd = useRef<HTMLDivElement>(null);
   const dialogRevision = useRef<number | undefined>(undefined);
@@ -47,10 +53,12 @@ export default function HouseholdApp() {
   useEffect(() => { refresh().catch(e => setError(e.message)); }, [refresh]);
   useEffect(() => { setChatOpen(window.matchMedia("(min-width: 1051px)").matches); }, []);
   useEffect(() => { dialogRevision.current = dialog ? data?.revision : undefined; }, [dialog]);
+  useEffect(() => { setWeek(null); setMenuError(""); }, [data?.settings.deliveryDay, data?.settings.timezone]);
   useEffect(() => {
-    const timer = setInterval(() => { if (document.visibilityState === "visible" && tab !== "household" && !dialog && !productItem && !busy && !chatBusy) refresh().catch(() => {}); }, 30000);
+    const timer = setInterval(() => { if (document.visibilityState === "visible" && tab !== "household" && !dialog && !productItem && !busy && !chatBusy && !menuBusy) refresh().catch(() => {}); }, 30000);
     return () => clearInterval(timer);
-  }, [refresh, dialog, productItem, busy, chatBusy, tab]);
+  }, [refresh, dialog, productItem, busy, chatBusy, menuBusy, tab]);
+  useEffect(() => { setMenuError(""); }, [week]);
   useEffect(() => { request("/api/jumbo").then(setJumbo).catch(e => setJumboError(e.message)); }, []);
   useEffect(() => { chatEnd.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }); }, [data?.messages.length, chatBusy]);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(""), 5000); return () => clearTimeout(timer); }, [notice]);
@@ -95,14 +103,22 @@ export default function HouseholdApp() {
     await refresh(); setProductItem(null);
     setNotice(sku ? "Jumbo-product gekozen. Je keuze wordt gebruikt bij het versturen." : "Productkoppeling verwijderd. Deze boodschap wordt als tekst verstuurd.");
   }
+  async function generateMenu() {
+    if (!data || menuBusy) return;
+    setMenuBusy(true); setMenuRequestWeek(week); setMenuError(""); setNotice("");
+    try { const result = await request("/api/menu", { week, revision: data.revision }); await refresh(); setNotice(`Menu vanaf ${dateLabel(result.week, { day: "numeric", month: "short" })}: ${result.message}`); }
+    catch (failure) { setMenuError(failure instanceof Error ? failure.message : "Het menu kon niet worden samengesteld."); await refresh().catch(() => {}); }
+    finally { setMenuBusy(false); }
+  }
 
   if (!data) return <main className="loading-screen"><span className="brand"><Leaf />weektable.</span>{error ? <><p className="error">{error}</p><button className="button" onClick={() => refresh().catch(e => setError(e.message))}>Opnieuw proberen</button></> : <LoaderCircle className="spin" />}</main>;
   const days = Array.from({ length: 7 }, (_, i) => plusDays(week, i));
+  const today = localDateTime(new Date(), data.settings.timezone).date;
   const weekMeals = data.meals.filter(m => days.includes(m.date));
   const shopping = [...shoppingForWeek(weekMeals, data.recipes, data.settings.essentials, data.pantry), ...data.manualItems].map(i => ({ ...i, completed: !!data.checked[`${week}|${i.id}`] }));
   const completed = shopping.filter(i => i.completed).length;
   const filteredRecipes = data.recipes.filter(r => (recipeFilter === "all" || r.meal === recipeFilter) && `${r.title} ${r.tags.join(" ")}`.toLowerCase().includes(recipeSearch.toLowerCase()));
-  const currentWeek = week === monday();
+  const currentWeek = week === deliveryWeekStart(new Date(), data.settings.deliveryDay, data.settings.timezone);
   const nav = [{ id: "week" as const, label: "Onze week", icon: CalendarDays }, { id: "recipes" as const, label: "Receptenboek", icon: BookOpen }, { id: "shopping" as const, label: "Boodschappenlijst", icon: ShoppingBasket }, { id: "household" as const, label: "Huishouden", icon: Settings2 }];
   const titles = { week: "Hier begint een fijne week.", recipes: "Wat je graag op tafel zet.", shopping: "Een handig lijstje. Een fijnere week.", household: "Helemaal op jouw huishouden afgestemd." };
   return <div className={`app-shell ${chatOpen ? "with-chat" : ""}`}>
@@ -111,11 +127,12 @@ export default function HouseholdApp() {
     <main className="main-content"><div className="page-heading"><div><span className="eyebrow">{tab === "week" ? "MINDER NADENKEN. MEER LEKKER ETEN." : tab === "recipes" ? "JE PERSOONLIJKE VERZAMELING" : tab === "shopping" ? "VAN WEEKPLAN NAAR VOORRAADKAST" : "ZO WERKT JOUW HUISHOUDEN"}</span><h1>{titles[tab]}</h1><p>{tab === "week" ? "Maaltijden, boodschappen en iedereen aan tafel. Alles komt samen." : tab === "recipes" ? "Vertrouwde favorieten en nieuwe ideeën, klaar wanneer jij dat bent." : tab === "shopping" ? "Alle ingrediënten voor je maaltijden, plus wat je verder nodig hebt." : "Stel je voorkeuren één keer in. Geniet er elke week van."}</p></div>{tab === "recipes" && <button className="button primary" onClick={() => setDialog({ kind: "recipe" })}><Plus size={17} />Nieuw recept</button>}</div>
       {error && <div className="alert error" role="alert">{error}<button className="icon-button" aria-label="Melding sluiten" onClick={() => setError("")}><X size={16} /></button></div>}
       {notice && <div className="toast" role="status"><CheckCheck size={18} />{notice}</div>}
-      {(tab === "week" || tab === "shopping") && <div className="week-toolbar"><div className="week-control"><button className="icon-button" aria-label="Vorige week" onClick={() => setWeek(plusDays(week, -7))}><ChevronLeft size={18} /></button><strong>{dateLabel(week, { day: "numeric", month: "short" })} – {dateLabel(days[6], { day: "numeric", month: "short" })}</strong><button className="icon-button" aria-label="Volgende week" onClick={() => setWeek(plusDays(week, 7))}><ChevronRight size={18} /></button>{currentWeek ? <span className="pill muted">Deze week</span> : <button className="text-button inline" onClick={() => setWeek(monday())}>Deze week</button>}</div><span className="timezone-label">{data.settings.timezone}</span></div>}
+      {(tab === "week" || tab === "shopping") && <div className="week-toolbar"><div className="week-control"><button className="icon-button" aria-label="Vorige week" onClick={() => setWeek(plusDays(week, -7))}><ChevronLeft size={18} /></button><strong>{dateLabel(week, { day: "numeric", month: "short" })} – {dateLabel(days[6], { day: "numeric", month: "short" })}</strong><button className="icon-button" aria-label="Volgende week" onClick={() => setWeek(plusDays(week, 7))}><ChevronRight size={18} /></button>{currentWeek ? <span className="pill muted">Deze bezorgweek</span> : <button className="text-button inline" onClick={() => setWeek(null)}>Deze bezorgweek</button>}</div><span className="timezone-label">{data.settings.timezone}</span></div>}
       {tab === "week" && <>
         <section className="week-hero"><div className="hero-copy"><span className="hero-kicker"><span />RUIMTE VOOR EEN FIJNE WEEK</span><h2>Een plan voor de week.<br /><em>Tijd voor al het andere.</em></h2><p>Begin met een favoriet recept, of vraag je keuken-<br className="desktop-break" />assistent om mee te denken.</p><button className="button primary" onClick={() => setDialog({ kind: "meal", date: week, slot: "dinner" })}><Plus size={17} />Maaltijd plannen<ArrowRight size={16} /></button></div><div className="table-art" aria-hidden="true"><div className="art-napkin" /><div className="art-fork">╎</div><div className="art-plate"><div className="art-food"><span>🌿</span><span>🍋</span><span>🥬</span><span>🍅</span><span>🥑</span></div></div><div className="art-note">een beetje<br /><em>meer samen</em><span>♡</span></div></div></section>
         <div className="stats-row"><div><span className="stat-icon sage"><CookingPot size={20} /></span><div><strong>{weekMeals.length}<small> / 28</small></strong><span>Maaltijden gepland</span></div></div><div><span className="stat-icon sand"><ShoppingBasket size={20} /></span><div><strong>{shopping.length - completed}<small> producten</small></strong><span>Op je boodschappenlijst</span></div></div><div><span className="stat-icon peach"><Users size={20} /></span><div><strong>{data.settings.people}<small> porties</small></strong><span>Elke dag samen aan tafel</span></div></div></div>
-        <section className="planner-section"><div className="section-heading"><div><h2>Wat eten we deze week?</h2><p>Een flexibel plan voor elke dag. Pas aan wat je wilt, wanneer je wilt.</p></div><button className="button small" onClick={() => setDialog({ kind: "meal", date: week, slot: "dinner" })}><Plus size={15} />Maaltijd toevoegen</button></div><div className="planner-scroll"><div className="planner-grid"><div className="planner-corner" />{days.map(date => <div className={`day-heading ${date === new Date().toLocaleDateString("en-CA") ? "today" : ""}`} key={date}><span>{dateLabel(date, { weekday: "short" })}</span><strong>{dateLabel(date, { day: "numeric" })}</strong></div>)}{slots.map(slot => <div className="planner-row" key={slot}><div className="slot-label"><span>{slotIcons[slot]}</span>{mealLabels[slot]}</div>{days.map(date => { const meal = weekMeals.find(m => m.date === date && m.slot === slot); const recipe = data.recipes.find(r => r.id === meal?.recipeId); return <button key={date} className={`meal-cell ${recipe ? `filled ${slot}` : ""}`} onClick={() => setDialog({ kind: "meal", date, slot, meal })} aria-label={`${date} ${mealLabels[slot]}${recipe ? `: ${recipe.title}` : ": maaltijd toevoegen"}`}>{recipe ? <><span className="meal-emoji">{foodIcons[slot]}</span><strong>{recipe.title}</strong><small>{meal?.servings} porties · {recipe.minutes} min</small></> : <Plus size={16} />}</button>; })}</div>)}</div></div><p className="planner-footnote"><Leaf size={14} />Het hoeft niet perfect. Een paar lekkere maaltijden is al een mooi begin.</p></section>
+        <MenuPlanningPanel data={data} week={week} run={data.menuRuns?.find(run => run.week === week)} busy={busy || chatBusy || (menuBusy && menuRequestWeek !== week)} generating={menuBusy && menuRequestWeek === week} error={menuRequestWeek === week ? menuError : ""} generate={() => void generateMenu()} accept={id => change({ type: "acceptMenuProposal", id })} dismiss={id => change({ type: "dismissMenuProposal", id })} />
+        <section className="planner-section"><div className="section-heading"><div><h2>Wat eten we deze bezorgweek?</h2><p>Een flexibel plan voor elke dag. Pas aan wat je wilt, wanneer je wilt.</p></div><button className="button small" onClick={() => setDialog({ kind: "meal", date: week, slot: "dinner" })}><Plus size={15} />Maaltijd toevoegen</button></div><div className="planner-scroll"><div className="planner-grid"><div className="planner-corner" />{days.map(date => <div className={`day-heading ${date === today ? "today" : ""}`} key={date}><span>{dateLabel(date, { weekday: "short" })}</span><strong>{dateLabel(date, { day: "numeric" })}</strong></div>)}{slots.map(slot => <div className="planner-row" key={slot}><div className="slot-label"><span>{slotIcons[slot]}</span>{mealLabels[slot]}</div>{days.map(date => { const meal = weekMeals.find(m => m.date === date && m.slot === slot); const recipe = data.recipes.find(r => r.id === meal?.recipeId); return <button key={date} className={`meal-cell ${recipe ? `filled ${slot}` : ""}`} onClick={() => setDialog({ kind: "meal", date, slot, meal })} aria-label={`${date} ${mealLabels[slot]}${recipe ? `: ${recipe.title}` : ": maaltijd toevoegen"}`}>{recipe ? <><span className="meal-emoji">{foodIcons[slot]}</span><strong>{recipe.title}</strong><small>{meal?.servings} porties · {recipe.minutes} min</small></> : <Plus size={16} />}</button>; })}</div>)}</div></div><p className="planner-footnote"><Leaf size={14} />Het hoeft niet perfect. Een paar lekkere maaltijden is al een mooi begin.</p></section>
         <section className="panel next-step"><div className="little-icon"><ShoppingBasket size={21} /></div><div><h3>Je maaltijden worden je boodschappenlijst.</h3><p>Ingrediënten worden automatisch samengevoegd, rekening houdend met je voorraad.</p></div><button className="text-button inline" onClick={() => setTab("shopping")}>Bekijk de lijst<ArrowRight size={16} /></button></section>
       </>}
       {tab === "recipes" && <>

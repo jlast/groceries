@@ -6,6 +6,7 @@ import { defaultSettings, legacyStarterRecipes, starterRecipes } from "./seed";
 import { shoppingForWeek, plusDays } from "./planning";
 import type { Meal, PantryItem, Recipe, Settings, ShoppingItem } from "./schema";
 import type { JumboProduct } from "./jumbo-products";
+import type { MenuProposal, MenuRun } from "./menu-schema";
 
 const globalDb = globalThis as unknown as { weektableDb?: DatabaseSync };
 export function db() {
@@ -20,11 +21,14 @@ export function db() {
     CREATE TABLE IF NOT EXISTS usage (month TEXT PRIMARY KEY, input INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, summary TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS login_attempts (key TEXT PRIMARY KEY, attempts INTEGER NOT NULL, expires INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS menu_runs (week TEXT PRIMARY KEY, status TEXT NOT NULL, started_at TEXT NOT NULL, finished_at TEXT, message TEXT NOT NULL, attempts INTEGER NOT NULL, lease_until INTEGER NOT NULL, source TEXT NOT NULL, token TEXT NOT NULL);
   `);
+  if (!database.prepare("PRAGMA table_info(menu_runs)").all().some(column => column.name === "token")) database.exec("ALTER TABLE menu_runs ADD COLUMN token TEXT NOT NULL DEFAULT ''");
   database.prepare("INSERT OR IGNORE INTO state VALUES (1, 0, ?)").run(JSON.stringify({ settings: defaultSettings, recipes: starterRecipes, meals: [], pantry: [], manualItems: [], checked: {}, lastPreparation: null }));
   // Translate only the untouched English starter state, preserving any household edits.
   const initial = database.prepare("SELECT revision,data FROM state WHERE id=1").get() as { revision: number; data: string };
-  const legacyState = { settings: { ...defaultSettings, name: "Our household", deliveryWindow: "Morning" }, recipes: legacyStarterRecipes, meals: [], pantry: [], manualItems: [], checked: {}, lastPreparation: null };
+  const { menuAutomationEnabled: _newSetting, ...legacyDefaults } = defaultSettings;
+  const legacyState = { settings: { ...legacyDefaults, name: "Our household", deliveryWindow: "Morning" }, recipes: legacyStarterRecipes, meals: [], pantry: [], manualItems: [], checked: {}, lastPreparation: null };
   if (initial.revision === 0 && initial.data === JSON.stringify(legacyState)) {
     database.prepare("UPDATE state SET data=?,revision=revision+1 WHERE id=1 AND revision=0").run(JSON.stringify({ ...legacyState, settings: defaultSettings, recipes: starterRecipes }));
   }
@@ -36,12 +40,14 @@ export type State = {
   manualItems: ShoppingItem[]; checked: Record<string, boolean>;
   lastPreparation: { at: string; week: string; source: string } | null;
   jumboProducts?: Record<string, JumboProduct>;
+  menuProposals?: MenuProposal[];
 };
 export function readState(): State & { revision: number } {
   const row = db().prepare("SELECT * FROM state WHERE id=1").get() as { revision: number; data: string };
   return { ...JSON.parse(row.data), revision: row.revision };
 }
 export class ConflictError extends Error { constructor() { super("Het huishouden is gewijzigd terwijl je aan het bewerken was. Vernieuw de pagina en probeer het opnieuw."); } }
+export function menuRuns(): MenuRun[] { return db().prepare("SELECT week,status,started_at,finished_at,message,attempts,lease_until,source FROM menu_runs ORDER BY week DESC LIMIT 20").all() as unknown as MenuRun[]; }
 export function updateState(revision: number, mutate: (state: State) => void) {
   const current = readState();
   if (current.revision !== revision) throw new ConflictError();

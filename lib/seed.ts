@@ -1,7 +1,7 @@
 import type { Recipe, Settings } from "./schema";
 export const defaultSettings: Settings = {
   name: "Ons huishouden", people: 2, budget: 120, preferences: "", timezone: "Europe/Amsterdam",
-  preparationDay: 4, preparationTime: "18:00", deliveryDay: 6, deliveryWindow: "Ochtend", automationEnabled: false, essentials: [],
+  preparationDay: 4, preparationTime: "18:00", deliveryDay: 6, deliveryWindow: "Ochtend", automationEnabled: false, menuAutomationEnabled: false, essentials: [],
 };
 export const legacyStarterRecipes: Recipe[] = [
   { id: "overnight-oats", title: "Blueberry overnight oats", meal: "breakfast", servings: 2, minutes: 5, tags: ["Vegetarian", "Make ahead"], ingredients: [{ name: "Rolled oats", amount: 100, unit: "g" }, { name: "Milk", amount: 250, unit: "ml" }, { name: "Blueberries", amount: 100, unit: "g" }], instructions: "Mix oats and milk in two jars. Refrigerate overnight. Top with blueberries before serving." },

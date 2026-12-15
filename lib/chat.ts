@@ -1,9 +1,10 @@
 import { z } from "zod";
-import { db, readState, updateState, newId, addMessage, messages } from "./db";
+import { readState, updateState, newId, addMessage, messages } from "./db";
 import { ingredientSchema, mealSchema, recipeSchema } from "./schema";
 import { mealLabels, numberLabel, unitLabels } from "./locale";
 import type { Ingredient } from "./schema";
 import { callJumbo } from "./jumbo";
+import { requestAiCompletion } from "./ai";
 
 const unitAliases: Record<string, Ingredient["unit"]> = {
   gr: "g", gram: "g", grammen: "g", grams: "g",
@@ -67,24 +68,9 @@ export async function chat(memberId: string, text: string, week: string, revisio
   let userMessageSaved = false;
   async function complete() {
     if (signal.aborted) throw new Error("Het uitlezen duurde te lang. Probeer één lijstje tegelijk. Er is niets opgeslagen.");
-    const encoded = JSON.stringify({ model: process.env.OPENAI_MODEL || "gpt-4.1-mini", max_completion_tokens: 4096, messages: conversation, tools: availableTools });
-    // Reserve each model request separately; uncertain failures retain their reservation.
-    const reserveInput = Buffer.byteLength(encoded) + 4096, reserveOutput = 4096;
-    const month = new Date().toISOString().slice(0, 7);
-    const inputLimit = Number(process.env.AI_MONTHLY_INPUT_TOKENS || 200000), outputLimit = Number(process.env.AI_MONTHLY_OUTPUT_TOKENS || 40000);
-    db().prepare("INSERT OR IGNORE INTO usage(month) VALUES (?)").run(month);
-    const reservation = db().prepare("UPDATE usage SET input=input+?,output=output+? WHERE month=? AND input+?<=? AND output+?<=?").run(reserveInput, reserveOutput, month, reserveInput, inputLimit, reserveOutput, outputLimit);
-    if (!reservation.changes) throw new Error("De maandelijkse AI-tokenlimiet is onvoldoende voor dit verzoek. Je kunt alle handmatige planningsfuncties blijven gebruiken.");
-    if (!userMessageSaved) { addMessage(memberId, "user", text); userMessageSaved = true; }
-    const response = await fetch("https://api.openai.com/v1/chat/completions", { method: "POST", headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}`, "Content-Type": "application/json" }, body: encoded, signal });
-    if (!response.ok) {
-      db().prepare("UPDATE usage SET input=input-?,output=output-? WHERE month=?").run(reserveInput, reserveOutput, month);
-      throw new Error(`De AI-aanbieder heeft dit verzoek geweigerd (${response.status}). Controleer de API-sleutel, het model en de facturering van je account.`);
-    }
-    const result = await response.json();
-    if (result.usage && Number.isInteger(result.usage.prompt_tokens) && Number.isInteger(result.usage.completion_tokens)) {
-      db().prepare("UPDATE usage SET input=input-?+?,output=output-?+? WHERE month=?").run(reserveInput, result.usage.prompt_tokens, reserveOutput, result.usage.completion_tokens, month);
-    }
+    const result = await requestAiCompletion({ model: process.env.OPENAI_MODEL || "gpt-4.1-mini", max_completion_tokens: 4096, messages: conversation, tools: availableTools }, signal, () => {
+      if (!userMessageSaved) { addMessage(memberId, "user", text); userMessageSaved = true; }
+    });
     const message = result.choices?.[0]?.message;
     if (!message) throw new Error("De AI gaf een leeg antwoord. Er is niets gewijzigd in je huishouden.");
     return message;

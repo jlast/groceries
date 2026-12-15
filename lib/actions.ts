@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { ingredientSchema, mealSchema, recipeSchema, settingsSchema } from "./schema";
 import { newId, updateState } from "./db";
+import { localDateTime, menuProfile } from "./delivery";
+import { menuProposalSchema } from "./menu-schema";
 
 export const actionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("settings"), settings: settingsSchema }),
@@ -14,13 +16,19 @@ export const actionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("pantry"), item: ingredientSchema }),
   z.object({ type: z.literal("deletePantry"), id: z.string() }),
   z.object({ type: z.literal("prepare"), week: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }),
+  z.object({ type: z.literal("acceptMenuProposal"), id: z.string() }),
+  z.object({ type: z.literal("dismissMenuProposal"), id: z.string() }),
 ]);
 export type Action = z.infer<typeof actionSchema>;
 export function applyAction(revision: number, rawAction: unknown) {
   const action = actionSchema.parse(rawAction);
   return updateState(revision, state => {
     switch (action.type) {
-      case "settings": state.settings = action.settings; break;
+      case "settings": {
+        const rawSettings = (rawAction as { settings?: { menuAutomationEnabled?: unknown } }).settings;
+        state.settings = { ...action.settings, menuAutomationEnabled: rawSettings?.menuAutomationEnabled === undefined ? state.settings.menuAutomationEnabled ?? false : action.settings.menuAutomationEnabled };
+        break;
+      }
       case "recipe": {
         const existing = state.recipes.find(r => r.id === action.recipe.id);
         const recipe = { ...action.recipe, source: action.recipe.source ?? existing?.source, id: action.recipe.id || newId() };
@@ -43,8 +51,23 @@ export function applyAction(revision: number, rawAction: unknown) {
       case "pantry": state.pantry.push({ ...action.item, id: newId() }); break;
       case "deletePantry": state.pantry = state.pantry.filter(i => i.id !== action.id); break;
       case "prepare": state.lastPreparation = { at: new Date().toISOString(), week: action.week, source: "manual" }; break;
+      case "acceptMenuProposal": {
+        const proposal = (state.menuProposals ?? []).find(item => item.id === action.id);
+        if (!proposal) throw new Error("Dit receptvoorstel bestaat niet meer.");
+        menuProposalSchema.parse(proposal);
+        if (proposal.date < localDateTime(new Date(), state.settings.timezone).date) throw new Error("Dit voorstel is voor een voorbije dag. Maak een menu voor een komende bezorgweek.");
+        if (proposal.profile !== menuProfile(state.settings)) throw new Error("Je voorkeuren of porties zijn gewijzigd. Maak nieuwe voorstellen voor deze bezorgweek.");
+        if (state.meals.some(meal => meal.date === proposal.date && meal.slot === "dinner")) throw new Error("Deze avond is inmiddels ingevuld. Vernieuw de pagina.");
+        const recipe = { ...proposal.recipe, id: newId() };
+        state.recipes.push(recipe);
+        state.meals.push({ id: newId(), date: proposal.date, slot: "dinner", recipeId: recipe.id, servings: state.settings.people });
+        state.menuProposals = state.menuProposals!.filter(item => item.id !== action.id);
+        break;
+      }
+      case "dismissMenuProposal": state.menuProposals = (state.menuProposals ?? []).filter(item => item.id !== action.id); break;
     }
     // A material edit makes any previous preparation stale. No order approval is inferred.
     if (!["prepare", "checkItem"].includes(action.type)) state.lastPreparation = null;
+    state.menuProposals = (state.menuProposals ?? []).filter(proposal => !state.meals.some(meal => meal.date === proposal.date && meal.slot === "dinner"));
   });
 }

@@ -29,6 +29,7 @@ export const settingsSchema = z.object({
   deliveryDay: z.number().int().min(0).max(6),
   deliveryWindow: z.string().max(100),
   automationEnabled: z.boolean(),
+  menuAutomationEnabled: z.boolean().default(false),
   essentials: z.array(ingredientSchema).max(100),
 });
 export const mealSchema = z.object({

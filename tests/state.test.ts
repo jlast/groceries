@@ -51,7 +51,7 @@ test("schedule uses household local time and claims a preparation only once", ()
   const revision = readState().revision;
   runScheduledPreparation(new Date("2026-12-10T18:00:00Z"));
   assert.equal(readState().revision, revision);
-  assert.equal(readState().lastPreparation?.week, "2026-12-14");
+  assert.equal(readState().lastPreparation?.week, "2026-12-12");
   assert.equal(db().prepare("SELECT count(*) AS n FROM jobs").get()?.n, 1);
 });
 test("AI applies a complete week's meals atomically and reconciles usage", async () => {
