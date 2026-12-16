@@ -1,5 +1,12 @@
 import { db } from "./db";
 
+export function monthlyTokenLimits() {
+  return {
+    input: Number(process.env.AI_MONTHLY_INPUT_TOKENS || 2_000_000),
+    output: Number(process.env.AI_MONTHLY_OUTPUT_TOKENS || 40_000),
+  };
+}
+
 export async function requestAiCompletion(request: Record<string, unknown>, signal: AbortSignal, onReserved?: () => void) {
   if (!process.env.OPENAI_API_KEY) throw new Error("Voeg OPENAI_API_KEY toe om de keukenassistent en menuplanner te gebruiken.");
   signal.throwIfAborted();
@@ -7,7 +14,7 @@ export async function requestAiCompletion(request: Record<string, unknown>, sign
   const reserveInput = Buffer.byteLength(encoded) + 4096;
   const reserveOutput = typeof request.max_completion_tokens === "number" ? request.max_completion_tokens : 4096;
   const month = new Date().toISOString().slice(0, 7);
-  const inputLimit = Number(process.env.AI_MONTHLY_INPUT_TOKENS || 200000), outputLimit = Number(process.env.AI_MONTHLY_OUTPUT_TOKENS || 40000);
+  const { input: inputLimit, output: outputLimit } = monthlyTokenLimits();
   db().prepare("INSERT OR IGNORE INTO usage(month) VALUES (?)").run(month);
   const reservation = db().prepare("UPDATE usage SET input=input+?,output=output+? WHERE month=? AND input+?<=? AND output+?<=?").run(reserveInput, reserveOutput, month, reserveInput, inputLimit, reserveOutput, outputLimit);
   if (!reservation.changes) throw new Error("De maandelijkse AI-tokenlimiet is onvoldoende voor dit verzoek. Je kunt alle handmatige planningsfuncties blijven gebruiken.");

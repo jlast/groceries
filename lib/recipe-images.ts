@@ -6,6 +6,7 @@ import type { Recipe } from "./schema";
 
 export type RecipeImage = { status: "running" | "ready" | "failed"; image_id: string | null; error: string; lease_until: number };
 type ImageTask = { recipe: Recipe; fingerprint: string; token: string; month: string };
+const monthlyImageLimit = () => Number(process.env.AI_MONTHLY_IMAGES || 50);
 const directory = () => join(dirname(resolve(/* turbopackIgnore: true */ process.env.DATABASE_PATH || "./data/weektable.sqlite")), "recipe-images");
 const fingerprint = (recipe: Recipe) => createHash("sha256").update(JSON.stringify([recipe.title, recipe.ingredients, recipe.instructions])).digest("hex");
 export function recipeImages(): Record<string, RecipeImage> {
@@ -14,7 +15,7 @@ export function recipeImages(): Record<string, RecipeImage> {
 }
 export function imageUsage() {
   const row = db().prepare("SELECT count FROM image_usage WHERE month=?").get(new Date().toISOString().slice(0, 7));
-  return { count: Number(row?.count ?? 0), limit: Number(process.env.AI_MONTHLY_IMAGES || 20) };
+  return { count: Number(row?.count ?? 0), limit: monthlyImageLimit() };
 }
 export function startRecipeImage(recipeId: string, regenerate = false): ImageTask | null {
   if (!process.env.OPENAI_API_KEY) throw new Error("Voeg OPENAI_API_KEY toe om receptafbeeldingen te maken.");
@@ -27,7 +28,7 @@ export function startRecipeImage(recipeId: string, regenerate = false): ImageTas
     if (previous?.status === "running" && Number(previous.lease_until) > now) throw new Error("Er wordt al een afbeelding voor dit recept gemaakt.");
     if (previous?.image_id && !regenerate) { database.exec("COMMIT"); return null; }
     database.prepare("INSERT OR IGNORE INTO image_usage VALUES (?,0)").run(month);
-    const reserved = database.prepare("UPDATE image_usage SET count=count+1 WHERE month=? AND count<?").run(month, Number(process.env.AI_MONTHLY_IMAGES || 20));
+    const reserved = database.prepare("UPDATE image_usage SET count=count+1 WHERE month=? AND count<?").run(month, monthlyImageLimit());
     if (!reserved.changes) throw new Error("De maandlimiet voor receptafbeeldingen is bereikt.");
     const token = randomUUID();
     database.prepare(`INSERT INTO recipe_images VALUES (?,'running',NULL,'',?,?,?) ON CONFLICT(recipe_id) DO UPDATE SET status='running',error='',token=excluded.token,started_at=excluded.started_at,lease_until=excluded.lease_until`)
