@@ -2,6 +2,18 @@ import { z } from "zod";
 
 z.config(z.locales.nl());
 
+export function capitalizeIngredient(name: string) {
+  return name.replace(/\p{L}/u, letter => letter.toLocaleUpperCase("nl-NL"));
+}
+
+export function numberRecipeSteps(instructions: string) {
+  return instructions.split(/\r?\n/)
+    .map(step => step.trim().replace(/^(?:\d+[.)]|[-*•])\s+/, "").trim())
+    .filter(Boolean)
+    .map((step, index) => (index + 1) + ". " + step)
+    .join("\n");
+}
+
 export const ingredientSchema = z.object({
   name: z.string().trim().min(1).max(120),
   amount: z.number().positive().max(100000),
@@ -45,3 +57,11 @@ export type Settings = z.infer<typeof settingsSchema>;
 export type Meal = z.infer<typeof mealSchema> & { id: string };
 export type ShoppingItem = Ingredient & { id: string; sources: string[]; completed: boolean; manual: boolean };
 export type PantryItem = Ingredient & { id: string };
+
+export function formatRecipeContent<T extends Pick<Recipe, "ingredients" | "instructions">>(recipe: T): T {
+  return {
+    ...recipe,
+    ingredients: recipe.ingredients.map(item => ({ ...item, name: capitalizeIngredient(item.name) })),
+    instructions: numberRecipeSteps(recipe.instructions),
+  };
+}

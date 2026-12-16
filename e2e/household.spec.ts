@@ -31,7 +31,7 @@ test("household can join, plan meals, edit recipes, manage shopping and use the 
   await page.getByRole("button", { name: "Receptenboek", exact: true }).first().click();
   await page.getByRole("button", { name: "Nieuw recept", exact: true }).click();
   await page.getByLabel("Naam van het recept").fill("Test tomato toast");
-  await page.getByLabel("Ingrediënt 1", { exact: true }).fill("Tomatoes");
+  await page.getByLabel("Ingrediënt 1", { exact: true }).fill("tomatoes");
   await page.getByLabel("Bereiding", { exact: true }).fill("Slice tomatoes and serve on toast.");
   await page.getByRole("button", { name: "Recept opslaan", exact: true }).click();
   await expect(page.getByRole("button", { name: "Test tomato toast", exact: true })).toBeVisible();
@@ -62,6 +62,20 @@ test("household can join, plan meals, edit recipes, manage shopping and use the 
   await expect(page.getByRole("heading", { name: "Hier begint een fijne week." })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: "test-results/mobile.png", fullPage: true });
+  await page.getByRole("navigation").last().getByRole("button", { name: "Receptenboek", exact: true }).click();
+  const recipeTitle = page.getByRole("button", { name: "Test tomato toast", exact: true });
+  await recipeTitle.evaluate(element => element.scrollIntoView({ block: "center" }));
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  await recipeTitle.click();
+  const recipeDialog = page.getByRole("dialog");
+  await expect(recipeDialog.getByRole("button", { name: "Venster sluiten" })).toBeInViewport();
+  expect(await recipeDialog.evaluate(element => ({
+    top: Math.round(element.getBoundingClientRect().top),
+    scroll: element.scrollTop,
+  }))).toEqual({ top: 12, scroll: 0 });
+  await expect(recipeDialog.getByRole("textbox", { name: "Bereiding", exact: true })).toHaveValue("1. Slice tomatoes and serve on toast.");
+  await expect(recipeDialog.getByLabel("Ingrediënt 1", { exact: true })).toHaveValue("Tomatoes");
+  await recipeDialog.getByRole("button", { name: "Venster sluiten" }).click();
   await page.getByRole("navigation").last().getByRole("button", { name: "Assistent", exact: true }).click();
   await expect(page.getByLabel("Bericht aan je keukenassistent")).toBeVisible();
   await expect(page.getByRole("button", { name: "Bericht versturen", exact: true })).toBeDisabled();

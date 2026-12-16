@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ingredientSchema, mealSchema, recipeSchema, settingsSchema } from "./schema";
+import { formatRecipeContent, ingredientSchema, mealSchema, recipeSchema, settingsSchema } from "./schema";
 import { newId, updateState } from "./db";
 import { localDateTime, menuProfile } from "./delivery";
 import { menuProposalSchema } from "./menu-schema";
@@ -31,7 +31,7 @@ export function applyAction(revision: number, rawAction: unknown) {
       }
       case "recipe": {
         const existing = state.recipes.find(r => r.id === action.recipe.id);
-        const recipe = { ...action.recipe, source: action.recipe.source ?? existing?.source, id: action.recipe.id || newId() };
+        const recipe = { ...formatRecipeContent(action.recipe), source: action.recipe.source ?? existing?.source, id: action.recipe.id || newId() };
         if (action.recipe.id && !state.recipes.some(r => r.id === recipe.id)) throw new Error("Dit recept bestaat niet meer.");
         state.recipes = [...state.recipes.filter(r => r.id !== recipe.id), recipe]; break;
       }

@@ -165,3 +165,32 @@ test("shared edits during MCP reads prevent stale recipe imports", async () => {
   assert.equal(readState().recipes.length, before.recipes.length);
   assert.ok(readState().manualItems.some(item => item.name === "Thee"));
 });
+
+test("chat edits a saved recipe in place and formats updated ingredients and steps", async () => {
+  const before = readState();
+  const existing = before.recipes[0];
+  model((request, turn) => {
+    if (turn === 0) return completion([tool("get_recipe", { recipeId: existing.id })]);
+    const result = request.messages.find(message => message.role === "tool")!;
+    assert.equal(JSON.parse(result.content).instructions, existing.instructions);
+    return completion([tool("edit_recipe", {
+      recipeId: existing.id,
+      changes: {
+        title: null,
+        ingredients: [{ name: "  rode linzen", amount: 300, unit: "gram" }],
+        instructions: "4. Spoel de linzen.\n\n- Kook de linzen.",
+      },
+    })]);
+  });
+
+  const result = await chat("cook", "Pas dit recept aan met rode linzen", "2026-12-14", before.revision);
+  const after = readState();
+  assert.match(result.reply, /bijgewerkt/);
+  assert.deepEqual(after.recipes.map(item => item.id), before.recipes.map(item => item.id));
+  assert.deepEqual(after.meals, before.meals);
+  assert.deepEqual(after.recipes[0], {
+    ...existing,
+    ingredients: [{ name: "Rode linzen", amount: 300, unit: "g" }],
+    instructions: "1. Spoel de linzen.\n2. Kook de linzen.",
+  });
+});
