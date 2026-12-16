@@ -229,7 +229,7 @@ export default function HouseholdApp() {
           <p>{data.aiConfigured ? `Chat is ingesteld met ${data.aiModel}.` : "Chat is nog niet ingesteld. Voeg OPENAI_API_KEY toe om deze in te schakelen."} Handmatige functies gebruiken geen AI.</p>
           <div className="usage-bars"><label>Invoertokens deze maand <strong>{numberLabel(data.usage.input)} / {numberLabel(data.aiLimits.input)}</strong><progress value={data.usage.input} max={data.aiLimits.input} /></label><label>Uitvoertokens deze maand <strong>{numberLabel(data.usage.output)} / {numberLabel(data.aiLimits.output)}</strong><progress value={data.usage.output} max={data.aiLimits.output} /></label></div>
           <p className="form-note">Verbruik wordt per kalendermaand in UTC bijgehouden. Tokenlimieten worden op de server ingesteld; kosten hangen af van je aanbieder. Bij onzekere API-fouten blijft uit voorzorg een reservering staan.</p>
-          <p className="form-note">Receptafbeeldingen deze maand: {data.imageUsage?.count ?? 0} / {data.imageUsage?.limit ?? 20}. Afbeeldingen worden opgeslagen en apart van chatgebruik geteld.</p>
+          <p className="form-note">Receptafbeeldingen deze maand: {data.imageUsage?.count ?? 0} / {data.imageUsage?.limit ?? 50}. Afbeeldingen worden opgeslagen en apart van chatgebruik geteld.</p>
         </section>
       </>}
       <footer className="page-footer"><span><Leaf size={13} />Een fijne week, maaltijd voor maaltijd.</span><span>Voor jouw dagelijkse leven.</span></footer>
