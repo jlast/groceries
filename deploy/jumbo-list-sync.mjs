@@ -8,7 +8,8 @@ const units = { g: ["g", 1], kg: ["g", 1000], ml: ["ml", 1], l: ["ml", 1000], pc
 const labels = { g: "g", ml: "ml", pcs: "stuks", tsp: "tl", tbsp: "el" };
 const legacyUnits = { g: "g", kg: "g", ml: "ml", l: "ml", stuks: "pcs", pcs: "pcs", tl: "tsp", tsp: "tsp", el: "tbsp", tbsp: "tbsp" };
 export const syncInputSchema = z.object({ items: z.array(z.object({ name: z.string().trim().min(1).max(120), amount: z.number().positive().max(100000), unit: z.enum(["g", "kg", "ml", "l", "pcs", "tsp", "tbsp"]), sku: z.string().min(1).max(80).nullish().transform(value => value ?? null) })).min(1).max(100) });
-const entrySchema = z.object({ id: z.string().nullable(), term: z.string(), sku: z.string().nullish(), verified: z.boolean().optional() });
+const cleanupSchema = z.object({ id: z.string(), term: z.string(), sku: z.string().nullable() });
+const entrySchema = z.object({ id: z.string().nullable(), term: z.string(), sku: z.string().nullish(), verified: z.boolean().optional(), cleanup: z.array(cleanupSchema).optional() });
 const stateSchema = z.object({ version: z.literal(1), entries: z.record(z.string(), entrySchema) });
 const normalize = value => value.trim().toLowerCase().replace(/\s+/g, " ");
 const keyForTerm = term => {
@@ -127,6 +128,84 @@ export function syncShoppingList(client, input, path = defaultPath(), signal) {
   queue = task.catch(() => {});
   return task;
 }
+export const productSendInputSchema = syncInputSchema.extend({ items: z.array(syncInputSchema.shape.items.element.extend({ sku: z.string().min(1).max(80) })).min(1).max(100) });
+async function performProductSend(client, input, path, signal) {
+  productSendInputSchema.parse(input);
+  const desired = desiredItems(input), state = await loadState(path), grouped = new Map();
+  for (const item of desired) {
+    const group = grouped.get(item.sku) ?? { sku: item.sku, members: [], remote: null, cleanup: [] };
+    group.members.push(item); grouped.set(item.sku, group);
+  }
+  const groups = [...grouped.values()], products = new Map(), wantedKeys = new Set(desired.map(item => item.key));
+  for (let offset = 0; offset < groups.length; offset += 25) {
+    signal?.throwIfAborted();
+    for (const product of (await getProducts(client, { skus: groups.slice(offset, offset + 25).map(group => group.sku) })).products) products.set(product.sku, product);
+  }
+  for (const group of groups) if (!products.get(group.sku)?.is_available) throw new Error("Een gekozen Jumbo-product is niet beschikbaar. Klik opnieuw op versturen om een vervanger te kiezen.");
+  const before = await client.getShoppingList();
+  const protectedByOtherIngredient = (id, keys) => Object.entries(state.entries).some(([key, entry]) => entry.id === id && !keys.has(key));
+  for (const group of groups) {
+    const keys = new Set(group.members.map(item => item.key)), owned = new Map(), cleanup = new Map();
+    for (const member of group.members) {
+      const link = state.entries[member.key];
+      for (const pending of link?.cleanup ?? []) cleanup.set(pending.id, pending);
+      for (const row of before.items) {
+        const tracked = row.id && link?.id === row.id && (keyForTerm(row.term) === member.key || (link.sku && row.sku === link.sku));
+        const legacyNote = row.id && row.sku == null && keyForTerm(row.term) === member.key;
+        if ((tracked || legacyNote) && !protectedByOtherIngredient(row.id, keys)) owned.set(row.id, row);
+      }
+    }
+    group.remote = before.items.find(row => row.id && row.sku === group.sku && !row.term.trim())
+      ?? [...owned.values()].find(row => !row.sku || row.sku === group.sku || !grouped.has(row.sku)) ?? null;
+    for (const row of owned.values()) cleanup.set(row.id, { id: row.id, term: row.term, sku: row.sku ?? null });
+    group.cleanup = [...cleanup.values()];
+    group.changed = !group.remote || group.remote.sku !== group.sku || Boolean(group.remote.term.trim()) || group.remote.completed;
+    for (const member of group.members) state.entries[member.key] = { id: group.remote?.id ?? null, term: member.term, sku: group.sku, verified: false, cleanup: group.cleanup };
+  }
+  signal?.throwIfAborted(); await saveState(path, state);
+  if (!before.isActive) await client.setShoppingListActive(true);
+  const changes = groups.filter(group => group.changed);
+  if (changes.length) await client.editShoppingListItems({ items: changes.map(group => ({ ...(group.remote ? { id: group.remote.id } : {}), sku: group.sku, term: "", completed: false })) });
+  let after = await client.getShoppingList();
+  const canonical = (list, group) => list.items.find(row => row.id === group.remote?.id && row.sku === group.sku && !row.term.trim() && !row.completed)
+    ?? list.items.find(row => row.id && row.sku === group.sku && !row.term.trim() && !row.completed);
+  for (let attempt = 0; attempt < 3 && (!after.isActive || groups.some(group => !canonical(after, group))); attempt++) {
+    signal?.throwIfAborted(); await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1))); after = await client.getShoppingList();
+  }
+  if (!after.isActive || groups.some(group => !canonical(after, group))) throw new Error("Jumbo heeft niet alle echte producten bevestigd. Er wordt geen notitie als vervanging verstuurd.");
+  const targetIds = new Set(), confirmed = [];
+  for (const group of groups) {
+    const row = canonical(after, group); targetIds.add(row.id);
+    for (const member of group.members) state.entries[member.key] = { id: row.id, term: member.term, sku: group.sku, verified: true, cleanup: group.cleanup };
+    confirmed.push({ id: row.id, term: row.term, sku: row.sku, kind: !group.remote ? "added" : group.changed ? "updated" : "unchanged" });
+  }
+  // Persist the confirmed destination before retiring notes: retries never add the products twice.
+  await saveState(path, state);
+  const retire = new Set();
+  for (const group of groups) for (const old of group.cleanup) {
+    const row = after.items.find(item => item.id === old.id);
+    const shared = Object.entries(state.entries).some(([key, entry]) => entry.id === old.id && !wantedKeys.has(key));
+    if (row && !targetIds.has(row.id) && !shared && row.term === old.term && (row.sku ?? null) === old.sku) retire.add(row.id);
+  }
+  const retiredIds = [...retire];
+  for (let offset = 0; offset < retiredIds.length; offset += 50) { signal?.throwIfAborted(); await client.removeShoppingListItems(retiredIds.slice(offset, offset + 50)); }
+  if (retiredIds.length) {
+    after = await client.getShoppingList();
+    for (let attempt = 0; attempt < 3 && after.items.some(row => retire.has(row.id)); attempt++) {
+      signal?.throwIfAborted(); await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1))); after = await client.getShoppingList();
+    }
+    if (after.items.some(row => retire.has(row.id))) throw new Error("De producten staan bij Jumbo, maar oude app-notities konden nog niet worden verwijderd. Verstuur opnieuw om dit af te ronden.");
+  }
+  if (groups.some(group => !canonical(after, group))) throw new Error("De Jumbo-lijst is ondertussen gewijzigd. Verstuur opnieuw om alle producten te bevestigen.");
+  for (const item of desired) state.entries[item.key].cleanup = [];
+  await saveState(path, state);
+  return { status: "ok", products_only: true, is_active: after.isActive, activated_first: !before.isActive,
+    added: confirmed.filter(row => row.kind === "added"), updated: confirmed.filter(row => row.kind === "updated"), unchanged: confirmed.filter(row => row.kind === "unchanged"),
+    removed_notes: retiredIds.length, quantities_confirmed: false, shopping_list: await enrichShoppingList(client, after, products) };
+}
+export function syncProductList(client, input, path = defaultPath(), signal) {
+  const task = queue.then(() => performProductSend(client, input, path, signal)); queue = task.catch(() => {}); return task;
+}
 export function registerListSyncTool(server, client) {
   server.registerTool("jumbo_sync_shopping_list", {
     title: "Weektable-boodschappenlijst bijwerken",
@@ -135,5 +214,9 @@ export function registerListSyncTool(server, client) {
   }, async (args, context) => {
     try { return { content: [{ type: "text", text: JSON.stringify(await syncShoppingList(client, args, defaultPath(), context?.signal)) }] }; }
     catch (error) { return { isError: true, content: [{ type: "text", text: error instanceof Error ? error.message : "De Jumbo-lijst kon niet worden bijgewerkt." }] }; }
+  });
+  server.registerTool("jumbo_sync_products", { title: "Echte Jumbo-producten versturen", description: "Send selected catalogue SKUs as real product rows with empty term, never as notes. Verify products before retiring app-generated quantity notes.", inputSchema: productSendInputSchema }, async (args, context) => {
+    try { return { content: [{ type: "text", text: JSON.stringify(await syncProductList(client, args, defaultPath(), context?.signal)) }] }; }
+    catch (error) { return { isError: true, content: [{ type: "text", text: error instanceof Error ? error.message : "Producten konden niet worden verstuurd." }] }; }
   });
 }

@@ -13,9 +13,11 @@ export const jumboSyncResultSchema = z.object({
   added: z.array(syncedItem), updated: z.array(syncedItem), unchanged: z.array(syncedItem),
   shopping_list: jumboShoppingListSchema,
   quantities_confirmed: z.boolean().default(true),
+  products_only: z.boolean().default(false),
 });
 export function jumboSyncNotice(value: unknown) {
   const result = jumboSyncResultSchema.parse(value);
+  if (result.products_only) return `Jumbo-producten: ${result.added.length} toegevoegd · ${result.updated.length} bijgewerkt · ${result.unchanged.length} stonden er al.`;
   if (!result.quantities_confirmed) return "De producten zijn bevestigd bij Jumbo. Niet alle hoeveelheden zijn teruggegeven; controleer die in de Jumbo-app.";
   if (!result.added.length && !result.updated.length) return result.activated_first ? "Je Jumbo-lijst is geactiveerd. Alle hoeveelheden stonden al goed." : "Je Jumbo-lijst is al up-to-date.";
   return `Jumbo-lijst: ${result.added.length} toegevoegd · ${result.updated.length} bijgewerkt · ${result.unchanged.length} ongewijzigd.`;

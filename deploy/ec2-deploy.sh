@@ -30,7 +30,7 @@ if len(settings.get('JUMBO_MCP_TOKEN', '')) < 32:
 settings.update(NODE_ENV='production', DATABASE_PATH='/app/data/weektable.sqlite',
                 JUMBO_MCP_URL='http://weektable-jumbo:3000/mcp')
 with (base / 'runtime.env').open('w') as target:
-    for name in ('AUTH_SECRET', 'HOUSEHOLD_INVITE_CODE', 'OPENAI_API_KEY', 'OPENAI_MODEL',
+    for name in ('AUTH_SECRET', 'HOUSEHOLD_INVITE_CODE', 'OPENAI_API_KEY', 'OPENAI_MODEL', 'OPENAI_IMAGE_MODEL', 'AI_MONTHLY_IMAGES',
                  'AI_MONTHLY_INPUT_TOKENS', 'AI_MONTHLY_OUTPUT_TOKENS', 'NODE_ENV', 'DATABASE_PATH',
                  'JUMBO_MCP_URL', 'JUMBO_MCP_TOKEN'):
         if name in settings:

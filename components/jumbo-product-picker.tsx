@@ -7,9 +7,10 @@ import { euroLabel } from "@/lib/jumbo-basket";
 import { numberLabel, unitLabels } from "@/lib/locale";
 import { Modal } from "./forms";
 
-export function JumboProductPicker({ item, selected, revision, select, close }: {
+export function JumboProductPicker({ item, selected, revision, select, close, initialProducts, explanation, allowClear = true }: {
   item: Ingredient; selected?: JumboProduct; revision: number;
   select: (sku: string | null, revision: number) => Promise<void>; close: () => void;
+  initialProducts?: JumboProduct[]; explanation?: string; allowClear?: boolean;
 }) {
   const [query, setQuery] = useState(item.name), [products, setProducts] = useState<JumboProduct[]>([]);
   const [loading, setLoading] = useState(true), [saving, setSaving] = useState(false), [error, setError] = useState("");
@@ -27,7 +28,7 @@ export function JumboProductPicker({ item, selected, revision, select, close }: 
     } catch (failure) { if (!request.signal.aborted) setError(failure instanceof Error ? failure.message : "Zoeken is niet gelukt."); }
     finally { if (!request.signal.aborted) setLoading(false); }
   }
-  useEffect(() => { void search(item.name); return () => controller.current?.abort(); }, [item.name]);
+  useEffect(() => { if (initialProducts) { setProducts(initialProducts); setLoading(false); } else void search(item.name); return () => controller.current?.abort(); }, [item.name, initialProducts]);
   async function choose(sku: string | null) {
     setSaving(true); setError("");
     try { await select(sku, baseRevision); }
@@ -36,6 +37,7 @@ export function JumboProductPicker({ item, selected, revision, select, close }: 
   }
   return <Modal title="Jumbo-product kiezen" close={close}>
     <p className="product-picker-intro">Voor <strong>{item.name}</strong> heb je {numberLabel(item.amount)} {unitLabels[item.unit]} nodig. Kies een passend product en controleer de verpakking.</p>
+    {explanation && <p className="product-picker-intro">{explanation}</p>}
     <form className="product-picker-search" onSubmit={event => { event.preventDefault(); void search(query); }}>
       <label className="search-field"><Search size={16} /><input aria-label="Jumbo-product zoeken" value={query} onChange={event => setQuery(event.target.value)} required maxLength={120} /></label>
       <button className="button" disabled={saving || !query.trim()}>Zoeken</button>
@@ -47,7 +49,7 @@ export function JumboProductPicker({ item, selected, revision, select, close }: 
         <span className="product-option-icon"><ShoppingBasket size={20} /></span><span className="product-option-copy"><strong>{product.title}</strong>{product.pack_size && <small>{product.pack_size}</small>}<small>{!product.is_available ? "Niet beschikbaar" : selected?.sku === product.sku ? "Gekozen product" : "Beschikbaar bij Jumbo"}</small></span><span className="product-option-price">{product.promo_price != null && product.price != null && product.promo_price < product.price && <del>{euroLabel(product.price)}</del>}<strong>{euroLabel(product.promo_price ?? product.price)}</strong>{selected?.sku === product.sku && <Check size={15} />}</span>
       </button>)}
     </div>}
-    {selected && <button type="button" className="text-button product-picker-clear" disabled={saving} onClick={() => void choose(null)}>Alleen tekst gebruiken</button>}
+    {selected && allowClear && <button type="button" className="text-button product-picker-clear" disabled={saving} onClick={() => void choose(null)}>Productkeuze vergeten</button>}
     {saving && <p className="form-note" role="status">Productkeuze opslaan…</p>}
   </Modal>;
 }

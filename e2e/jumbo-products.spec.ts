@@ -17,6 +17,7 @@ test("choose, remember, send and clear a real Jumbo product for a shopping ingre
   await page.route("**/api/jumbo", async route => {
     if (route.request().method() === "GET") return route.fulfill({ json: { connected: true, configured: true, tools: [] } });
     const body = route.request().postDataJSON();
+    if (body.operation === "prepareProducts") return route.fulfill({ json: { revision: body.revision, matches: [], total: 1, next_offset: null } });
     if (body.operation === "productOptions") return route.fulfill({ json: { products: [product, { ...product, sku: "unavailable", title: "Ander product", is_available: false }] } });
     if (body.operation === "selectProduct") {
       expect(body.ingredient).toEqual({ name: "Snoeptomaten", unit: "g" });
@@ -26,8 +27,8 @@ test("choose, remember, send and clear a real Jumbo product for a shopping ingre
       return route.fulfill({ json: { revision: body.revision + 1 } });
     }
     expect(body.operation).toBe("syncList"); expect(selected).toBe(true);
-    const row = { id: "confirmed", term: "Snoeptomaten (500 g)", sku: product.sku, completed: false, product };
-    await route.fulfill({ json: { status: "ok", activated_first: false, added: [row], updated: [], unchanged: [], quantities_confirmed: true, shopping_list: { isActive: true, items: [row] } } });
+    const row = { id: "confirmed", term: "", sku: product.sku, completed: false, product };
+    await route.fulfill({ json: { status: "ok", products_only: true, activated_first: false, added: [row], updated: [], unchanged: [], quantities_confirmed: false, shopping_list: { isActive: true, items: [row] } } });
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Boodschappenlijst" }).first().click();
@@ -52,6 +53,6 @@ test("choose, remember, send and clear a real Jumbo product for a shopping ingre
   await expect(dialog.getByText("Gekozen product", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await dialog.screenshot({ path: "test-results/jumbo-product-picker-mobile.png" });
-  await dialog.getByRole("button", { name: "Alleen tekst gebruiken" }).click();
+  await dialog.getByRole("button", { name: "Productkeuze vergeten" }).click();
   await expect(page.locator(".selected-jumbo-product")).toHaveCount(0);
 });
