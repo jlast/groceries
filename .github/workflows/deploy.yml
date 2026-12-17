@@ -22,7 +22,7 @@ jobs:
       STACK_NAME: groceries-production
       HOUSEHOLD_INVITE_CODE: ${{ secrets.HOUSEHOLD_INVITE_CODE }}
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-      EMAIL_FROM: ${{ vars.EMAIL_FROM }}
+      EMAIL_FROM: ${{ vars.EMAIL_FROM || 'jeroenvanderlast@gmail.com' }}
     steps:
       - uses: actions/checkout@v4
       - name: Check deployment settings
@@ -144,6 +144,36 @@ jobs:
           aws secretsmanager put-secret-value --secret-id "$AppSecretArn" \
             --secret-string file:///tmp/app-secret.json > /dev/null
           rm /tmp/app-secret.json
+      - name: Configure the SES email sender
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+
+          sender = os.environ['EMAIL_FROM']
+          result = subprocess.run(
+              ['aws', 'sesv2', 'get-email-identity', '--email-identity', sender, '--output', 'json'],
+              capture_output=True, text=True,
+          )
+          if result.returncode:
+              if '(NotFoundException)' not in result.stderr:
+                  raise SystemExit('Could not inspect the SES sender identity. Check the deployment role permissions.')
+              subprocess.run(['aws', 'sesv2', 'create-email-identity', '--email-identity', sender],
+                             check=True, stdout=subprocess.DEVNULL)
+              verified = False
+              print('SES verification requested. Confirm the AWS email sent to the sender address.')
+          else:
+              verified = json.loads(result.stdout).get('VerifiedForSendingStatus', False)
+              print('SES sender is verified.' if verified else 'SES sender is awaiting email verification.')
+          account = json.loads(subprocess.check_output(['aws', 'sesv2', 'get-account', '--output', 'json'], text=True))
+          production = account.get('ProductionAccessEnabled', False)
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              summary.write(f'\n### Email notifications\nSender: {sender}\n\n')
+              summary.write(f'Sender verified: {verified}. SES production access: {production}.\n\n')
+              if not verified:
+                  summary.write('Confirm the SES verification email before sending notifications.\n\n')
+              if not production:
+                  summary.write('SES is in the sandbox: recipient addresses must also be verified until production access is enabled.\n\n')
+          PY
       - uses: aws-actions/amazon-ecr-login@v2
       - name: Push the production image
         run: |
