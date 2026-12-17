@@ -11,7 +11,9 @@ export type MenuRun = {
   week: string; status: "running" | "completed" | "failed"; started_at: string; finished_at: string | null;
   message: string; attempts: number; lease_until: number; source: "manual" | "schedule";
 };
-export const menuResponseSchema = z.object({
-  suitability: z.array(z.object({ recipe_id: z.string(), suitable: z.boolean(), reason: z.string().min(1).max(800) })),
-  days: z.array(z.object({ date: mealSchema.shape.date, recipe_id: z.string().nullable(), proposal: proposalRecipeSchema.nullable(), reason: z.string().min(1).max(800) })).max(7),
-});
+const suitabilitySchema = z.object({ suitable: z.boolean(), reason: z.string().min(1).max(300) }).strict();
+const draftSchema = z.object({ recipe: proposalRecipeSchema, reason: z.string().min(1).max(800) }).strict();
+// Fixed required keys replace model-generated recipe IDs, dates and array cardinality.
+export const menuAssessmentSchema = (refs: string[]) => z.object({ suitability: z.object(Object.fromEntries(refs.map(ref => [ref, suitabilitySchema]))).strict() }).strict();
+export const menuDraftsSchema = (refs: string[]) => z.object({ proposals: z.object(Object.fromEntries(refs.map(ref => [ref, draftSchema]))).strict() }).strict();
+export type MenuDay = { date: string; recipe_id: string | null; proposal: z.infer<typeof proposalRecipeSchema> | null; reason: string };

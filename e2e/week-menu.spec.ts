@@ -16,7 +16,7 @@ test("configure a Thursday delivery week, fill dinners and choose an unsaved rec
   await page.getByLabel("Eetvoorkeuren en dieetwensen").fill("Vegetarisch, geen kip");
   await page.getByRole("checkbox", { name: "Avondmenu automatisch invullen", exact: true }).check();
   await page.getByRole("button", { name: "Instellingen opslaan", exact: true }).click();
-  await expect(page.getByRole("status")).toContainText("Opgeslagen");
+  await expect(page.getByRole("status").filter({ hasText: "Opgeslagen" })).toBeVisible();
   let initial = await (await page.request.get("/api/state")).json();
   expect(initial.settings.menuAutomationEnabled).toBe(true); expect(initial.settings.deliveryDay).toBe(4);
   const { menuAutomationEnabled: _newSetting, ...oldClientSettings } = initial.settings;
@@ -72,4 +72,31 @@ test("configure a Thursday delivery week, fill dinners and choose an unsaved rec
   await page.getByRole("navigation").last().getByRole("button", { name: "Onze week", exact: true }).click();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await menu.locator(".menu-proposal").first().screenshot({ path: "test-results/menu-proposal-mobile.png" });
+});
+
+test("a partial menu shows its saved dinner and lets the household retry remaining dates", async ({ page }) => {
+  const origin = "http://127.0.0.1:3100";
+  expect((await page.request.post("/api/auth", { headers: { Origin: origin }, data: { mode: "register", name: "Partial Menu Cook", password: "a-good-long-test-password", invite: "e2e-household-invite" } })).ok()).toBe(true);
+  let generatedWeek = "";
+  const warning = "1 avond is ingepland met passende opgeslagen recepten. Voor 6 avonden ontbreken nog voorstellen. Nieuwe receptvoorstellen konden niet worden samengesteld. Gebruik Vul lege dagen om de resterende avonden aan te vullen.";
+  await page.route("**/api/state", async route => {
+    const response = await route.fetch(), data = await response.json();
+    await route.fulfill({ json: {
+      ...data, aiConfigured: true, settings: { ...data.settings, deliveryDay: 4 }, menuProposals: [],
+      meals: generatedWeek ? [{ id: "partial-dinner", date: generatedWeek, slot: "dinner", recipeId: "lemon-pasta", servings: 4 }] : [],
+      menuRuns: generatedWeek ? [{ week: generatedWeek, status: "failed", started_at: new Date().toISOString(), finished_at: new Date().toISOString(), attempts: 1, lease_until: 0, source: "manual", message: warning }] : [],
+    } });
+  });
+  await page.route("**/api/menu", async route => {
+    generatedWeek = route.request().postDataJSON().week;
+    await route.fulfill({ json: { week: generatedWeek, planned: 1, proposed: 0, partial: true, message: warning } });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Volgende week", exact: true }).click();
+  const menu = page.getByRole("region", { name: "Je avondmenu" });
+  await menu.getByRole("button", { name: "Vul lege dagen", exact: true }).click();
+  await expect(menu.getByText("1 van de 7 avonden ingepland · 0 receptvoorstellen")).toBeVisible();
+  await expect(menu.getByRole("alert")).toHaveText(warning);
+  await expect(menu.getByRole("button", { name: "Vul lege dagen", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: /Avondeten: Pasta met citroen en spinazie/ })).toBeVisible();
 });

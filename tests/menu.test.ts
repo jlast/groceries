@@ -6,8 +6,6 @@ import { nextDeliveryDate, menuProfile } from "../lib/delivery";
 import { plusDays, shoppingForWeek } from "../lib/planning";
 import { defaultSettings, starterRecipes } from "../lib/seed";
 import type { Recipe } from "../lib/schema";
-import type { z } from "zod";
-import type { menuResponseSchema } from "../lib/menu-schema";
 
 process.env.DATABASE_PATH = `./data/test-menu-${randomUUID()}.sqlite`;
 process.env.OPENAI_API_KEY = "offline-menu-key";
@@ -21,19 +19,22 @@ const week = nextDeliveryDate(future, 4);
 const now = new Date(`${plusDays(week, -1)}T18:00:00Z`);
 const dates = Array.from({ length: 7 }, (_, index) => plusDays(week, index));
 const recipe = (id: string, meat = false): Recipe => ({ id, title: `Maaltijd ${id}`, meal: "dinner", servings: 2, minutes: 25, ingredients: [{ name: meat ? "Kipfilet" : "Linzen", amount: 200, unit: "g" }], instructions: "Koken.", tags: meat ? [] : ["Vegetarisch"] });
-type Context = { openDates: string[]; people: number; preferences: string; candidates: Recipe[]; existingTitles: string[] };
-function output(context: Context, eligible = context.candidates.map(item => item.id)): z.infer<typeof menuResponseSchema> {
-  return {
-    suitability: context.candidates.map(item => ({ recipe_id: item.id, suitable: eligible.includes(item.id), reason: eligible.includes(item.id) ? "Past bij de eetvoorkeuren." : "Bevat kip en past niet bij vegetarisch." })),
-    days: context.openDates.map((date, index) => ({ date, recipe_id: eligible[index] ?? null, proposal: eligible[index] ? null : { title: `Nieuw recept ${date}`, meal: "dinner", servings: context.people, minutes: 20, ingredients: [{ name: "Tomaat", amount: 500, unit: "g" }], instructions: "Snijd de tomaten en maak er een warme maaltijd van.", tags: ["Vegetarisch"] }, reason: eligible[index] ? "Gekozen uit je receptenboek." : "Nieuw voorstel omdat er te weinig passende recepten zijn." })),
-  };
+type Context = { stage: "assessment" | "proposals"; openDates: string[]; people: number; preferences: string; candidates: (Recipe & { ref: string })[]; slots: { ref: string; date: string }[]; existingTitles: string[] };
+function assessmentOutput(context: Context, eligible = context.candidates.map(item => item.id)) {
+  return { suitability: Object.fromEntries(context.candidates.map(item => [item.ref, { suitable: eligible.includes(item.id), reason: eligible.includes(item.id) ? "Past bij de eetvoorkeuren." : "Bevat kip en past niet bij vegetarisch." }])) };
+}
+function draftOutput(context: Context) {
+  return { proposals: Object.fromEntries(context.slots.map(({ ref, date }) => [ref, { recipe: { title: `Nieuw recept ${date}`, meal: "dinner", servings: context.people, minutes: 20, ingredients: [{ name: "Tomaat", amount: 500, unit: "g" }], instructions: "Snijd de tomaten en maak er een warme maaltijd van.", tags: ["Vegetarisch"] }, reason: "Nieuw voorstel omdat er te weinig passende recepten zijn." }])) };
+}
+function output(context: Context, eligible = context.candidates.map(item => item.id)) {
+  return context.stage === "assessment" ? assessmentOutput(context, eligible) : draftOutput(context);
 }
 function mockModel(build: (context: Context, body: Record<string, any>) => unknown = context => output(context)) {
   let count = 0;
   globalThis.fetch = async (_url, init) => {
     count++;
     const body = JSON.parse(String(init?.body));
-    const context = JSON.parse(body.messages[1].content);
+    const context = { candidates: [], slots: [], ...JSON.parse(body.messages[1].content) };
     return Response.json({ usage: { prompt_tokens: 100, completion_tokens: 200 }, choices: [{ finish_reason: "stop", message: { content: JSON.stringify(build(context, body)) } }] });
   };
   return () => count;
@@ -102,67 +103,150 @@ test("manual meals, breakfast/lunch and accepted dates remain unchanged", async 
 });
 test("sufficient suitable recipes fill all empty evenings without repeats or new proposals", async () => {
   updateState(readState().revision, state => { state.recipes = Array.from({ length: 8 }, (_, index) => recipe(`dinner-${index}`)); });
-  mockModel(context => output(context));
+  const count = mockModel((context, body) => {
+    assert.equal(context.stage, "assessment");
+    assert.deepEqual(Object.keys(body.response_format.json_schema.schema.properties), ["suitability"]);
+    assert.deepEqual(Object.keys(body.response_format.json_schema.schema.properties.suitability.properties), context.candidates.map(recipe => recipe.ref));
+    return output(context);
+  });
   await generateDinnerMenu(week, readState().revision, "manual", now);
   assert.equal(readState().meals.length, 7);
   assert.equal(new Set(readState().meals.map(meal => meal.recipeId)).size, 7);
   assert.equal(readState().menuProposals?.length, 0);
+  assert.equal(count(), 1);
+  assert.deepEqual(readState().meals.map(meal => meal.date), dates);
 });
 test("repeated generation preserves pending proposals without another AI request", async () => {
   const count = mockModel(context => output(context, ["linzen"]));
   await generateDinnerMenu(week, readState().revision, "manual", now);
   const before = readState();
   await generateDinnerMenu(week, before.revision, "manual", now);
-  assert.equal(count(), 1); assert.deepEqual(readState(), before);
+  assert.equal(count(), 2); assert.deepEqual(readState(), before);
 });
-test("unknown, unsuitable, repeated recipes and missing dates reject the whole AI plan", async () => {
-  for (const scenario of ["unknown", "unsuitable", "repeat", "missing"]) {
+test("missing assessments and invented assessment keys never schedule unassessed recipes", async () => {
+  for (const scenario of ["missing", "unknown"]) {
     const before = readState();
-    mockModel(context => {
-      const menu = output(context, ["linzen"]);
-      if (scenario === "unknown") menu.days[0].recipe_id = "invented";
-      if (scenario === "unsuitable") menu.days[0].recipe_id = "kip";
-      if (scenario === "repeat") { menu.days[1].recipe_id = "linzen"; menu.days[1].proposal = null; }
-      if (scenario === "missing") menu.days.pop();
-      return menu;
+    const count = mockModel(context => {
+      assert.equal(context.stage, "assessment");
+      const result = assessmentOutput(context, ["linzen"]);
+      if (scenario === "missing") delete result.suitability.r1;
+      else result.suitability.invented = { suitable: true, reason: "Invented" };
+      return result;
     });
-    await assert.rejects(generateDinnerMenu(week, before.revision, "manual", now));
+    await assert.rejects(generateDinnerMenu(week, before.revision, "manual", now), /geschiktheid.*ongeldige gegevens/);
+    assert.equal(count(), 2);
     assert.deepEqual(readState(), before); assert.equal(menuRuns()[0].status, "failed");
   }
 });
-test("an inconsistent recipe selection is corrected once before anything is scheduled", async () => {
-  for (const scenario of ["omitted", "unknown", "unsuitable", "repeat"]) {
-    updateState(readState().revision, state => { state.meals = []; state.menuProposals = []; });
-    const before = readState();
-    let attempts = 0;
-    const count = mockModel((context, body) => {
-      assert.deepEqual(readState(), before);
-      const menu = output(context, ["linzen"]);
-      if (attempts++ === 0) {
-        if (scenario === "omitted") { menu.days[0].recipe_id = null; menu.days[0].proposal = { ...menu.days[1].proposal!, title: "Extra nieuw gerecht" }; }
-        if (scenario === "unknown") menu.days[0].recipe_id = "invented";
-        if (scenario === "unsuitable") menu.days[0].recipe_id = "kip";
-        if (scenario === "repeat") { menu.days[1].recipe_id = "linzen"; menu.days[1].proposal = null; }
-      } else {
-        const feedback = body.messages[2].content;
-        assert.match(feedback, /precies 1 verschillende recept-ID/);
-        assert.match(feedback, /\["linzen"\]/);
-      }
-      return menu;
-    });
-    const result = await generateDinnerMenu(week, before.revision, "manual", now);
-    assert.equal(count(), 2);
-    assert.equal(result.planned, 1); assert.equal(result.proposed, 6);
-    assert.deepEqual(readState().meals.map(meal => meal.recipeId), ["linzen"]);
-    assert.equal(menuRuns()[0].status, "completed");
-  }
+test("an incomplete assessment gets one focused correction including the previous answer", async () => {
+  const before = readState(); let assessments = 0;
+  const count = mockModel((context, body) => {
+    assert.deepEqual(readState(), before);
+    if (context.stage === "proposals") return draftOutput(context);
+    const result = assessmentOutput(context, ["linzen"]);
+    if (assessments++ === 0) delete result.suitability.r1;
+    else {
+      assert.equal(body.messages[2].role, "assistant");
+      assert.match(body.messages[3].content, /suitability.r1/);
+    }
+    return result;
+  });
+  const result = await generateDinnerMenu(week, before.revision, "manual", now);
+  assert.equal(count(), 3); assert.equal(result.planned, 1); assert.equal(result.proposed, 6);
+  assert.deepEqual(readState().meals.map(meal => meal.recipeId), ["linzen"]);
 });
-test("persistent invalid selections stop after one correction and keep the planning intact", async () => {
+test("failed new proposals do not discard suitable saved recipes and retries fill only remaining dates", async () => {
   const before = readState();
-  const count = mockModel(context => { const menu = output(context, ["linzen"]); menu.days[0].recipe_id = "kip"; return menu; });
-  await assert.rejects(generateDinnerMenu(week, before.revision, "manual", now), /na een herstelpoging.*niets ingepland/);
-  assert.equal(count(), 2); assert.deepEqual(readState(), before);
+  const count = mockModel((context, body) => {
+    if (context.stage === "assessment") return assessmentOutput(context, ["linzen"]);
+    const result = draftOutput(context);
+    for (const proposal of Object.values(result.proposals)) proposal.recipe.title = "Dubbele titel";
+    if (body.messages.length > 2) assert.match(body.messages[3].content, /dubbele/);
+    return result;
+  });
+  const result = await generateDinnerMenu(week, before.revision, "manual", now);
+  assert.equal(count(), 3); assert.equal(result.planned, 1); assert.equal(result.proposed, 0); assert.equal(result.partial, true);
+  assert.match(result.message, /1 avond is ingepland.*6 avonden ontbreken/);
+  const partial = readState();
+  assert.deepEqual(partial.meals.map(meal => meal.recipeId), ["linzen"]);
+  assert.deepEqual(partial.recipes, before.recipes); assert.equal(partial.menuProposals?.length, 0);
   assert.equal(menuRuns()[0].status, "failed");
+  assert.equal(db().prepare("SELECT count(*) AS n FROM email_events WHERE kind='menu_ready'").get()?.n, 0);
+  mockModel(context => { assert.ok(!context.openDates.includes(dates[0])); return output(context, []); });
+  const retry = await generateDinnerMenu(week, partial.revision, "manual", now);
+  assert.equal(retry.planned, 0); assert.equal(retry.proposed, 6); assert.equal(retry.partial, false);
+  assert.deepEqual(readState().meals, partial.meals); assert.equal(menuRuns()[0].status, "completed");
+});
+test("recently used suitable recipes are chosen after suitable recipes not used recently", async () => {
+  updateState(readState().revision, state => {
+    state.recipes = Array.from({ length: 8 }, (_, index) => recipe(`dinner-${index}`));
+    state.meals = [{ id: "last-week", date: plusDays(week, -1), slot: "dinner", recipeId: "dinner-0", servings: 2 }];
+  });
+  const count = mockModel(context => { assert.equal(context.stage, "assessment"); return assessmentOutput(context); });
+  const result = await generateDinnerMenu(week, readState().revision, "manual", now);
+  assert.equal(result.planned, 7); assert.equal(count(), 1);
+  assert.deepEqual(readState().meals.filter(meal => meal.date >= week).map(meal => meal.recipeId), Array.from({ length: 7 }, (_, index) => `dinner-${index + 1}`));
+  assert.equal(readState().meals[0].id, "last-week");
+});
+test("an empty recipe book requests only new proposals, with fixed slots and household portions", async () => {
+  updateState(readState().revision, state => { state.recipes = []; });
+  const count = mockModel((context, body) => {
+    assert.equal(context.stage, "proposals"); assert.equal(context.slots.length, 7);
+    const schema = body.response_format.json_schema.schema;
+    assert.deepEqual(Object.keys(schema.properties), ["proposals"]);
+    assert.deepEqual(schema.properties.proposals.required, context.slots.map(slot => slot.ref));
+    return draftOutput(context);
+  });
+  const result = await generateDinnerMenu(week, readState().revision, "manual", now);
+  assert.equal(result.planned, 0); assert.equal(result.proposed, 7); assert.equal(count(), 1);
+  assert.deepEqual(readState().menuProposals!.map(proposal => proposal.date), dates);
+  assert.ok(readState().menuProposals!.every(proposal => proposal.recipe.servings === 4));
+});
+test("invalid proposal portions cannot prevent suitable saved dinners from being planned", async () => {
+  const count = mockModel(context => {
+    if (context.stage === "assessment") return assessmentOutput(context, ["linzen"]);
+    const result = draftOutput(context);
+    result.proposals.d0.recipe.servings = 2;
+    return result;
+  });
+  const result = await generateDinnerMenu(week, readState().revision, "manual", now);
+  assert.equal(count(), 3); assert.equal(result.planned, 1); assert.equal(result.partial, true);
+  assert.match(result.message, /precies 4 personen/);
+  assert.equal(readState().menuProposals!.length, 0); assert.equal(readState().meals[0].servings, 4);
+});
+test("a failed proposal request preserves the completed suitability assessment and saved dinner", async () => {
+  mockModel(context => output(context, ["linzen"]));
+  const fixture = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const context = JSON.parse(JSON.parse(String(init?.body)).messages[1].content);
+    return context.stage === "proposals" ? Response.json({ error: "private provider details" }, { status: 429 }) : fixture(url, init);
+  };
+  const result = await generateDinnerMenu(week, readState().revision, "manual", now);
+  assert.equal(result.partial, true); assert.equal(result.planned, 1); assert.match(result.message, /429/);
+  assert.deepEqual(readState().meals.map(meal => meal.recipeId), ["linzen"]);
+  assert.doesNotMatch(menuRuns()[0].message, /private provider details/);
+  assert.equal(db().prepare("SELECT output FROM usage").get()?.output, 200);
+});
+test("without any suitable saved recipe invalid proposals leave all household state unchanged", async () => {
+  const before = readState();
+  const count = mockModel(context => {
+    if (context.stage === "assessment") return assessmentOutput(context, []);
+    const result = draftOutput(context);
+    result.proposals.d0.recipe.title = "Maaltijd linzen";
+    return result;
+  });
+  await assert.rejects(generateDinnerMenu(week, before.revision, "manual", now), /receptvoorstellen.*bestaande naam/);
+  assert.equal(count(), 3); assert.deepEqual(readState(), before);
+});
+test("household edits during proposal generation reject the entire stale plan, including saved selections", async () => {
+  const before = readState();
+  mockModel(context => {
+    if (context.stage === "proposals") applyAction(readState().revision, { type: "manualItem", item: { name: "Thee", amount: 1, unit: "pcs" } });
+    return output(context, ["linzen"]);
+  });
+  await assert.rejects(generateDinnerMenu(week, before.revision, "manual", now), /huishouden is gewijzigd/);
+  assert.equal(readState().meals.length, 0); assert.equal(readState().menuProposals!.length, 0);
+  assert.equal(readState().manualItems[0].name, "Thee");
 });
 test("concurrent household changes are kept and stale model output is not applied", async () => {
   const before = readState();
@@ -187,8 +271,8 @@ test("the scheduler runs once per future delivery and catches up after a missed 
   // Use UTC here to make the configured 18:00 boundary explicit in every season.
   updateState(readState().revision, state => { state.settings.timezone = "UTC"; });
   await runScheduledMenu(early); assert.equal(count(), 0);
-  await runScheduledMenu(now); assert.equal(count(), 1);
-  await runScheduledMenu(new Date(now.getTime() + 60000)); assert.equal(count(), 1);
+  await runScheduledMenu(now); assert.equal(count(), 2);
+  await runScheduledMenu(new Date(now.getTime() + 60000)); assert.equal(count(), 2);
   assert.equal(menuRuns()[0].source, "schedule");
 });
 test("quota and provider errors leave the existing menu intact and automatic retries are bounded", async () => {
@@ -210,7 +294,7 @@ test("a running lease prevents duplicate model requests, and an expired lease ca
   await assert.rejects(generateDinnerMenu(week, before.revision, "manual", now), /al samengesteld/);
   assert.equal(count(), 0);
   await generateDinnerMenu(week, before.revision, "manual", new Date(now.getTime() + 120001));
-  assert.equal(count(), 1); assert.equal(menuRuns()[0].status, "completed");
+  assert.equal(count(), 2); assert.equal(menuRuns()[0].status, "completed");
 });
 test("provider rejection refunds its reservation and never changes the menu", async () => {
   const before = readState();
