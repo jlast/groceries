@@ -11,6 +11,7 @@ import type { MenuRun } from "@/lib/menu-schema";
 import { MenuPlanningPanel } from "./menu-planning-panel";
 import type { ProductMatch } from "@/lib/jumbo-matching";
 import type { RecipeImage } from "@/lib/recipe-images";
+import { JumboSendReceipt, type JumboVerification } from "./jumbo-send-receipt";
 import { ItemForm, Modal, RecipeForm, SettingsForm } from "./forms";
 import { dayLabels, mealLabels, numberLabel, unitLabels } from "@/lib/locale";
 import { jumboBasketSchema, type JumboBasketData } from "@/lib/jumbo-basket";
@@ -45,6 +46,7 @@ export default function HouseholdApp() {
   const [jumbo, setJumbo] = useState<JumboStatus | null>(null), [jumboError, setJumboError] = useState(""), [jumboBusy, setJumboBusy] = useState(false), [jumboResult, setJumboResult] = useState<unknown>(null), [productQuery, setProductQuery] = useState("");
   const [basket, setBasket] = useState<JumboBasketData | null>(null), [jumboOperationType, setJumboOperationType] = useState<JumboOperation["operation"] | null>(null);
   const [jumboList, setJumboList] = useState<JumboShoppingList | null>(null);
+  const [sendVerification, setSendVerification] = useState<JumboVerification | null>(null);
   const [productItem, setProductItem] = useState<Ingredient | null>(null);
   const [menuBusy, setMenuBusy] = useState(false), [menuError, setMenuError] = useState("");
   const [menuRequestWeek, setMenuRequestWeek] = useState<string | null>(null);
@@ -126,14 +128,14 @@ export default function HouseholdApp() {
   }
   async function sendChosenProducts(targetWeek: string, revision: number) {
     setJumboBusy(true); setProductProgress("Echte producten versturen…"); setJumboOperationType("syncList");
-    try { const result = jumboSyncResultSchema.parse(await request("/api/jumbo", { operation: "syncList", week: targetWeek, revision })); setJumboList(result.shopping_list); setNotice(jumboSyncNotice(result)); }
+    try { const result = jumboSyncResultSchema.parse(await request("/api/jumbo", { operation: "syncList", week: targetWeek, revision })); setJumboList(result.shopping_list); setSendVerification(result.verification ?? null); setNotice(jumboSyncNotice(result)); }
     catch (failure) { setJumboError(failure instanceof Error ? failure.message : "Producten konden niet worden verstuurd."); }
     finally { setJumboBusy(false); setProductProgress(""); }
   }
   async function prepareAndSendProducts(targetWeek: string, revision: number) {
     if (jumboBusy) return;
     const token = ++productFlowToken.current;
-    setJumboBusy(true); setJumboError(""); setNotice(""); setJumboList(null); setBasket(null); setJumboResult(null); setJumboOperationType("syncList");
+    setJumboBusy(true); setJumboError(""); setNotice(""); setJumboList(null); setSendVerification(null); setBasket(null); setJumboResult(null); setJumboOperationType("syncList");
     setProductProgress("Passende producten zoeken…");
     try {
       const pending: ProductMatch[] = []; let offset: number | null = 0;
@@ -211,7 +213,7 @@ export default function HouseholdApp() {
           {productProgress && <p className="form-note" role="status">{productProgress}</p>}
           <button className="button full" disabled={!jumbo?.connected || jumboBusy} onClick={() => jumboOperation({ operation: "list" })}>{jumboBusy && jumboOperationType === "list" ? <LoaderCircle size={14} className="spin" /> : <ShoppingBasket size={14} />}Jumbo-lijst bekijken</button>
           {jumboError && ["syncList", "list"].includes(jumboOperationType ?? "") && <p className="error form-note" role="alert">{jumboError}</p>}
-          {jumboList && <div className="jumbo-confirmed-list"><h3>Teruggelezen bij Jumbo</h3><p>{jumboList.isActive ? "Je actieve boodschappenlijst" : "Deze boodschappenlijst is niet actief"}</p>{jumboList.product_lookup_failed && <p>Niet alle productnamen konden worden opgehaald.</p>}{jumboList.items.length ? <ul>{jumboList.items.map((item, index) => <li key={item.id ?? index} className={item.completed ? "is-completed" : ""}><Check size={13} aria-hidden="true" /><span>{item.product?.title || item.term || `Product ${item.sku ?? "zonder naam"}`}{item.product && item.term && item.term !== item.product.title && <small className="jumbo-product-note">{item.term}</small>}{item.completed && <small> · afgevinkt</small>}</span></li>)}</ul> : <p>Jumbo geeft een lege lijst terug.</p>}</div>}
+          {jumboList && <div className="jumbo-confirmed-list"><h3>Teruggelezen bij Jumbo</h3><p>{jumboList.isActive ? "De actieve lijst volgens de Jumbo-API" : "Deze boodschappenlijst is niet actief"}</p>{sendVerification && <JumboSendReceipt verification={sendVerification} list={jumboList} timezone={data.settings.timezone} />}{jumboList.product_lookup_failed && <p>Niet alle productnamen konden worden opgehaald.</p>}<details className="jumbo-reported-list" open={!sendVerification}><summary>Alle {jumboList.items.length} door Jumbo gerapporteerde regels</summary>{jumboList.items.length ? <ul>{jumboList.items.map((item, index) => <li key={item.id ?? index} className={item.completed ? "is-completed" : ""}><Check size={13} aria-hidden="true" /><span>{item.product?.title || item.term || `Product ${item.sku ?? "zonder naam"}`}{item.product && item.term && item.term !== item.product.title && <small className="jumbo-product-note">{item.term}</small>}{jumboList.basket_derived_ids.includes(item.id ?? "") && <small className="jumbo-product-note">Deze regel-ID komt ook voor in het winkelmandje</small>}{item.completed && <small> · afgevinkt</small>}</span></li>)}</ul> : <p>Jumbo geeft een lege lijst terug.</p>}</details></div>}
         </section>
         <section className="panel delivery-panel"><span className="eyebrow">JE BEZORGVOORKEUR</span><h3>{dayLabels[data.settings.deliveryDay]} · {data.settings.deliveryWindow}</h3><span className="pill muted">Niet gereserveerd</span><p>Een voorkeur voor je planning. Kies en bevestig een beschikbaar tijdvak bij Jumbo.</p><button className="text-button inline" onClick={() => setTab("household")}>Voorkeur aanpassen<ArrowRight size={14} /></button></section>
       </div>

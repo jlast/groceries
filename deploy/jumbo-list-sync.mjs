@@ -2,7 +2,7 @@ import { z } from "zod";
 import { readFile, writeFile, rename, mkdir, unlink } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { getProducts, enrichShoppingList } from "./jumbo-products.mjs";
+import { getProducts, enrichShoppingList, shoppingListOrigins } from "./jumbo-products.mjs";
 
 const units = { g: ["g", 1], kg: ["g", 1000], ml: ["ml", 1], l: ["ml", 1000], pcs: ["pcs", 1], tsp: ["tsp", 1], tbsp: ["tbsp", 1] };
 const labels = { g: "g", ml: "ml", pcs: "stuks", tsp: "tl", tbsp: "el" };
@@ -142,8 +142,10 @@ async function performProductSend(client, input, path, signal) {
     for (const product of (await getProducts(client, { skus: groups.slice(offset, offset + 25).map(group => group.sku) })).products) products.set(product.sku, product);
   }
   for (const group of groups) if (!products.get(group.sku)?.is_available) throw new Error("Een gekozen Jumbo-product is niet beschikbaar. Klik opnieuw op versturen om een vervanger te kiezen.");
-  const before = await client.getShoppingList();
-  const protectedByOtherIngredient = (id, keys) => Object.entries(state.entries).some(([key, entry]) => entry.id === id && !keys.has(key));
+  const before = structuredClone(await client.getShoppingList());
+  const beforeOrigins = await shoppingListOrigins(client, before);
+  const basketIds = new Set(beforeOrigins.basket_derived_ids);
+  const protectedByOtherIngredient = (id, keys) => basketIds.has(id) || Object.entries(state.entries).some(([key, entry]) => entry.id === id && !keys.has(key));
   for (const group of groups) {
     const keys = new Set(group.members.map(item => item.key)), owned = new Map(), cleanup = new Map();
     for (const member of group.members) {
@@ -155,7 +157,7 @@ async function performProductSend(client, input, path, signal) {
         if ((tracked || legacyNote) && !protectedByOtherIngredient(row.id, keys)) owned.set(row.id, row);
       }
     }
-    group.remote = before.items.find(row => row.id && row.sku === group.sku && !row.term.trim())
+    group.remote = before.items.find(row => row.id && !basketIds.has(row.id) && row.sku === group.sku && !row.term.trim())
       ?? [...owned.values()].find(row => !row.sku || row.sku === group.sku || !grouped.has(row.sku)) ?? null;
     for (const row of owned.values()) cleanup.set(row.id, { id: row.id, term: row.term, sku: row.sku ?? null });
     group.cleanup = [...cleanup.values()];
@@ -167,8 +169,10 @@ async function performProductSend(client, input, path, signal) {
   const changes = groups.filter(group => group.changed);
   if (changes.length) await client.editShoppingListItems({ items: changes.map(group => ({ ...(group.remote ? { id: group.remote.id } : {}), sku: group.sku, term: "", completed: false })) });
   let after = await client.getShoppingList();
-  const canonical = (list, group) => list.items.find(row => row.id === group.remote?.id && row.sku === group.sku && !row.term.trim() && !row.completed)
-    ?? list.items.find(row => row.id && row.sku === group.sku && !row.term.trim() && !row.completed);
+  const afterOrigins = await shoppingListOrigins(client, after);
+  for (const id of afterOrigins.basket_derived_ids) basketIds.add(id);
+  const canonical = (list, group) => list.items.find(row => row.id && !basketIds.has(row.id) && row.id === group.remote?.id && row.sku === group.sku && !row.term.trim() && !row.completed)
+    ?? list.items.find(row => row.id && !basketIds.has(row.id) && row.sku === group.sku && !row.term.trim() && !row.completed);
   for (let attempt = 0; attempt < 3 && (!after.isActive || groups.some(group => !canonical(after, group))); attempt++) {
     signal?.throwIfAborted(); await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1))); after = await client.getShoppingList();
   }
@@ -185,7 +189,7 @@ async function performProductSend(client, input, path, signal) {
   for (const group of groups) for (const old of group.cleanup) {
     const row = after.items.find(item => item.id === old.id);
     const shared = Object.entries(state.entries).some(([key, entry]) => entry.id === old.id && !wantedKeys.has(key));
-    if (row && !targetIds.has(row.id) && !shared && row.term === old.term && (row.sku ?? null) === old.sku) retire.add(row.id);
+    if (row && !basketIds.has(row.id) && !targetIds.has(row.id) && !shared && row.term === old.term && (row.sku ?? null) === old.sku) retire.add(row.id);
   }
   const retiredIds = [...retire];
   for (let offset = 0; offset < retiredIds.length; offset += 50) { signal?.throwIfAborted(); await client.removeShoppingListItems(retiredIds.slice(offset, offset + 50)); }
@@ -201,7 +205,7 @@ async function performProductSend(client, input, path, signal) {
   await saveState(path, state);
   return { status: "ok", products_only: true, is_active: after.isActive, activated_first: !before.isActive,
     added: confirmed.filter(row => row.kind === "added"), updated: confirmed.filter(row => row.kind === "updated"), unchanged: confirmed.filter(row => row.kind === "unchanged"),
-    removed_notes: retiredIds.length, quantities_confirmed: false, shopping_list: await enrichShoppingList(client, after, products) };
+    removed_notes: retiredIds.length, quantities_confirmed: false, basket_checked: beforeOrigins.basket_checked && afterOrigins.basket_checked, basket_derived_ids: [...basketIds], shopping_list: { ...await enrichShoppingList(client, after, products), basket_checked: afterOrigins.basket_checked, basket_derived_ids: [...basketIds] } };
 }
 export function syncProductList(client, input, path = defaultPath(), signal) {
   const task = queue.then(() => performProductSend(client, input, path, signal)); queue = task.catch(() => {}); return task;

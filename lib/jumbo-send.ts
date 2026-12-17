@@ -4,6 +4,8 @@ import { callJumbo } from "./jumbo";
 import { jumboProductResultsSchema } from "./jumbo-products";
 import { chooseProductMatch, type ProductMatch } from "./jumbo-matching";
 import type { Ingredient } from "./schema";
+import { z } from "zod";
+import { jumboShoppingListSchema } from "./jumbo-sync";
 
 export function productDemands(state: ReturnType<typeof readState>, week: string) {
   const demands = new Map<string, Ingredient>();
@@ -38,8 +40,38 @@ export async function prepareProductBatch(week: string, revision: number, offset
 }
 export async function sendProductList(week: string, revision: number) {
   const state = readState(); if (state.revision !== revision) throw new ConflictError();
-  const items = productDemands(state, week).map(({ key, ingredient }) => ({ ...ingredient, sku: state.jumboProducts?.[key]?.sku }));
+  const demands = productDemands(state, week);
+  const items = demands.map(({ key, ingredient }) => ({ ...ingredient, sku: state.jumboProducts?.[key]?.sku }));
   if (!items.length || items.length > 100) throw new Error("Verstuur tussen 1 en 100 boodschappen tegelijk.");
   if (items.some(item => !item.sku)) throw new Error("Niet alle boodschappen hebben een productkeuze. Klik opnieuw op Naar Jumbo-lijst sturen om passende producten te zoeken.");
-  return callJumbo("jumbo_sync_products", { items });
+  const signal = AbortSignal.timeout(55000);
+  const before = structuredClone(jumboShoppingListSchema.parse(await callJumbo("jumbo_read_shopping_list", {}, signal)));
+  if (readState().revision !== revision) throw new ConflictError();
+  const result = z.object({ status: z.literal("ok"), products_only: z.literal(true), shopping_list: jumboShoppingListSchema, basket_derived_ids: z.array(z.string()).default([]) }).passthrough().parse(await callJumbo("jumbo_sync_products", { items }, signal));
+  let after = jumboShoppingListSchema.parse(await callJumbo("jumbo_read_shopping_list", {}, signal));
+  const excludedIds = () => new Set([...before.basket_derived_ids, ...result.basket_derived_ids, ...after.basket_derived_ids]);
+  const realRow = (list: typeof before, sku: string) => { const excluded = excludedIds(); return list.items.find(row => row.id && !excluded.has(row.id) && row.sku === sku && !row.term.trim() && !row.completed); };
+  const expectedSkus = [...new Set(items.map(item => item.sku!))];
+  for (let attempt = 0; attempt < 3 && (!after.isActive || expectedSkus.some(sku => !realRow(after, sku))); attempt++) {
+    signal.throwIfAborted(); await new Promise(resolve => setTimeout(resolve, 300 * (attempt + 1)));
+    after = jumboShoppingListSchema.parse(await callJumbo("jumbo_read_shopping_list", {}, signal));
+  }
+  const missing = expectedSkus.filter(sku => !realRow(after, sku));
+  if (!after.isActive || missing.length) {
+    const names = demands.filter(({ key }) => missing.includes(state.jumboProducts![key].sku)).map(({ key }) => state.jumboProducts![key].title);
+    throw new Error(`Jumbo geeft ${names.length ? names.join(", ") : "de actieve boodschappenlijst"} niet onafhankelijk terug als boodschappenlijstproduct. De verzending is niet bevestigd. Ververs de Jumbo-lijst om de actuele inhoud te zien.`);
+  }
+  const verification = { checked_at: new Date().toISOString(), source: "jumbo-shopping-list" as const, products: expectedSkus.map(sku => {
+    const product = Object.values(state.jumboProducts ?? {}).find(item => item.sku === sku)!;
+    const previouslyPresent = before.isActive && !!realRow(before, sku);
+    const previouslyListed = before.items.some(row => row.sku === sku && !excludedIds().has(row.id ?? ""));
+    return { sku, title: product.title, before_present: previouslyPresent, after_present: true,
+      action: previouslyPresent ? "unchanged" as const : previouslyListed ? "updated" as const : "added" as const,
+      requirements: demands.filter(({ key }) => state.jumboProducts![key].sku === sku).map(({ ingredient }) => ingredient) };
+  }) };
+  const records = verification.products.map(product => ({ id: realRow(after, product.sku)!.id!, term: "", sku: product.sku, action: product.action }));
+  const metadata = new Map(result.shopping_list.items.flatMap(row => row.sku && row.product?.sku === row.sku ? [[row.sku, row.product] as const] : []));
+  for (const product of Object.values(state.jumboProducts ?? {})) if (!metadata.has(product.sku)) metadata.set(product.sku, product);
+  return { ...result, added: records.filter(row => row.action === "added"), updated: records.filter(row => row.action === "updated"), unchanged: records.filter(row => row.action === "unchanged"), verification,
+    shopping_list: { ...after, basket_derived_ids: [...excludedIds()], items: after.items.map(row => ({ ...row, product: row.product ?? metadata.get(row.sku ?? "") ?? null })) } };
 }

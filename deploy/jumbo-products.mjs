@@ -38,6 +38,18 @@ export async function enrichShoppingList(client, list, known = new Map()) {
   }
   return { ...list, product_lookup_failed: lookupFailed, items: list.items.map(item => ({ ...item, product: products.get(item.sku) ?? null })) };
 }
+export async function shoppingListOrigins(client, list) {
+  if (typeof client.getBasket !== "function") return { basket_checked: false, basket_derived_ids: [] };
+  try {
+    const basket = await client.getBasket();
+    const basketIds = new Set((basket.lines ?? []).flatMap(line => line.id ? [line.id] : []));
+    return { basket_checked: true, basket_derived_ids: list.items.filter(item => item.id && basketIds.has(item.id)).map(item => item.id) };
+  } catch { return { basket_checked: false, basket_derived_ids: [] }; }
+}
+export async function readShoppingListEvidence(client) {
+  const list = await client.getShoppingList();
+  return { ...await enrichShoppingList(client, list), ...await shoppingListOrigins(client, list) };
+}
 export function registerProductTools(server, client) {
   const wrap = operation => async args => {
     try { return { content: [{ type: "text", text: JSON.stringify(await operation(args)) }] }; }
@@ -45,5 +57,5 @@ export function registerProductTools(server, client) {
   };
   server.registerTool("jumbo_get_products", { title: "Jumbo-productgegevens", description: "Read real catalogue product names, pack sizes, prices and availability by SKU.", annotations: { readOnlyHint: true }, inputSchema: z.object({ skus: z.array(skuSchema).min(1).max(25) }) }, wrap(args => getProducts(client, args)));
   server.registerTool("jumbo_search_catalog", { title: "Jumbo-producten kiezen", description: "Search real products and include pack sizes, prices and availability.", annotations: { readOnlyHint: true }, inputSchema: z.object({ query: z.string().min(1).max(120) }) }, wrap(args => searchCatalog(client, args)));
-  server.registerTool("jumbo_read_shopping_list", { title: "Jumbo-lijst met productnamen", description: "Read shopping-list entries and resolve linked SKU product names.", annotations: { readOnlyHint: true }, inputSchema: z.object({}) }, wrap(async () => enrichShoppingList(client, await client.getShoppingList())));
+  server.registerTool("jumbo_read_shopping_list", { title: "Jumbo-lijst met productnamen", description: "Read fresh shopping-list entries, resolve names and identify IDs also reported as basket lines.", annotations: { readOnlyHint: true }, inputSchema: z.object({}) }, wrap(async () => readShoppingListEvidence(client)));
 }

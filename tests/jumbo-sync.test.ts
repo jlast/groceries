@@ -205,3 +205,13 @@ test("a note changed by the user after product confirmation is not retired", asy
   await syncProductList(fixture.client, { items: [{ name: "Snoeptomaten", amount: 500, unit: "g", sku: "tomato-sku" }] }, fixture.path);
   assert.equal(fixture.items[1].term, "Zelfgeschreven herinnering");
 });
+test("a basket-derived row does not suppress adding an actual shopping-list product", async () => {
+  const fixture = await setup([{ id: "basket-line", sku: "milk-sku", term: "", completed: false }]);
+  const client = { ...fixture.client, getBasket: async () => ({ lines: [{ id: "basket-line", sku: "milk-sku" }] }) };
+  const result = await syncProductList(client, { items: [{ name: "Melk", amount: 4, unit: "pcs", sku: "milk-sku" }] }, fixture.path);
+  assert.equal(result.added.length, 1); assert.equal(fixture.items.length, 2);
+  assert.deepEqual(result.basket_derived_ids, ["basket-line"]);
+  assert.notEqual(result.added[0].id, "basket-line");
+  await syncProductList(client, { items: [{ name: "Melk", amount: 4, unit: "pcs", sku: "milk-sku" }] }, fixture.path);
+  assert.equal(fixture.items.length, 2);
+});

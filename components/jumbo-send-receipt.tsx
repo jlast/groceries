@@ -1,0 +1,23 @@
+import { Check, CircleHelp } from "lucide-react";
+import type { z } from "zod";
+import type { jumboSyncResultSchema, JumboShoppingList } from "@/lib/jumbo-sync";
+import { numberLabel, unitLabels } from "@/lib/locale";
+import type { Ingredient } from "@/lib/schema";
+
+export type JumboVerification = NonNullable<z.infer<typeof jumboSyncResultSchema>["verification"]>;
+export function JumboSendReceipt({ verification, list, timezone }: { verification: JumboVerification; list: JumboShoppingList; timezone: string }) {
+  const excluded = new Set(list.basket_derived_ids);
+  return <section className="jumbo-send-receipt" aria-label="Deze verzending">
+    <h4>Deze verzending: {verification.products.length} gekozen producten</h4>
+    <p>Verzendcontrole via de Jumbo-API om {new Date(verification.checked_at).toLocaleTimeString("nl-NL", { timeZone: timezone, hour: "2-digit", minute: "2-digit", second: "2-digit" })}.</p>
+    <ul>{verification.products.map(product => {
+      const present = list.isActive && list.items.some(row => row.id && !excluded.has(row.id) && row.sku === product.sku && !row.term.trim() && !row.completed);
+      return <li key={product.sku} className={present ? "is-confirmed" : "is-missing"}>{present ? <Check size={15} /> : <CircleHelp size={15} />}<div>
+        <strong>{product.title}</strong><span className="jumbo-receipt-status">{present ? product.before_present ? "Vóór én na deze verzending teruggelezen" : "Na deze verzending als product teruggelezen" : "Niet bevestigd in de actuele Jumbo-lijst"}</span>
+        <small>Productcode: {product.sku}</small>
+        {product.requirements.map((requirement, index) => <small key={index}>Gewenst in Weektable: {numberLabel(requirement.amount)} {unitLabels[requirement.unit as Ingredient["unit"]] ?? requirement.unit} {requirement.name}</small>)}
+      </div></li>;
+    })}</ul>
+    <p>Deze controle bevestigt productcodes in de Jumbo-API. De gewenste aantallen en verpakkingen zijn daarmee niet bevestigd.</p>
+  </section>;
+}
