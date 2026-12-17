@@ -35,6 +35,24 @@ test("household can join, plan meals, edit recipes, manage shopping and use the 
   await page.getByLabel("Bereiding", { exact: true }).fill("Slice tomatoes and serve on toast.");
   await page.getByRole("button", { name: "Recept opslaan", exact: true }).click();
   await expect(page.getByRole("button", { name: "Test tomato toast", exact: true })).toBeVisible();
+  const desktopRecipe = page.getByRole("button", { name: "Test tomato toast", exact: true });
+  await desktopRecipe.evaluate(element => element.scrollIntoView({ block: "center" }));
+  const scrolledPosition = await page.evaluate(() => window.scrollY);
+  expect(scrolledPosition).toBeGreaterThan(0);
+  await desktopRecipe.click();
+  const desktopDialog = page.getByRole("dialog");
+  await expect(desktopDialog.getByRole("button", { name: "Venster sluiten" })).toBeInViewport();
+  const desktopPosition = await desktopDialog.evaluate(element => {
+    const bounds = element.getBoundingClientRect();
+    return { top: bounds.top, bottom: bounds.bottom, centerX: bounds.left + bounds.width / 2, centerY: bounds.top + bounds.height / 2, width: window.innerWidth, height: window.innerHeight, scroll: element.scrollTop, pageScroll: window.scrollY };
+  });
+  expect(Math.abs(desktopPosition.centerX - desktopPosition.width / 2)).toBeLessThan(2);
+  expect(Math.abs(desktopPosition.centerY - desktopPosition.height / 2)).toBeLessThan(2);
+  expect(desktopPosition.top).toBeGreaterThanOrEqual(0);
+  expect(desktopPosition.bottom).toBeLessThanOrEqual(desktopPosition.height);
+  expect(desktopPosition.scroll).toBe(0);
+  expect(desktopPosition.pageScroll).toBe(scrolledPosition);
+  await desktopDialog.getByRole("button", { name: "Venster sluiten" }).click();
   await page.reload();
   await page.getByRole("button", { name: "Huishouden", exact: true }).first().click();
   await page.getByLabel("Naam van het huishouden").fill("The test table");
