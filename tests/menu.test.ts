@@ -6,6 +6,8 @@ import { nextDeliveryDate, menuProfile } from "../lib/delivery";
 import { plusDays, shoppingForWeek } from "../lib/planning";
 import { defaultSettings, starterRecipes } from "../lib/seed";
 import type { Recipe } from "../lib/schema";
+import type { z } from "zod";
+import type { menuResponseSchema } from "../lib/menu-schema";
 
 process.env.DATABASE_PATH = `./data/test-menu-${randomUUID()}.sqlite`;
 process.env.OPENAI_API_KEY = "offline-menu-key";
@@ -20,7 +22,7 @@ const now = new Date(`${plusDays(week, -1)}T18:00:00Z`);
 const dates = Array.from({ length: 7 }, (_, index) => plusDays(week, index));
 const recipe = (id: string, meat = false): Recipe => ({ id, title: `Maaltijd ${id}`, meal: "dinner", servings: 2, minutes: 25, ingredients: [{ name: meat ? "Kipfilet" : "Linzen", amount: 200, unit: "g" }], instructions: "Koken.", tags: meat ? [] : ["Vegetarisch"] });
 type Context = { openDates: string[]; people: number; preferences: string; candidates: Recipe[]; existingTitles: string[] };
-function output(context: Context, eligible = context.candidates.map(item => item.id)) {
+function output(context: Context, eligible = context.candidates.map(item => item.id)): z.infer<typeof menuResponseSchema> {
   return {
     suitability: context.candidates.map(item => ({ recipe_id: item.id, suitable: eligible.includes(item.id), reason: eligible.includes(item.id) ? "Past bij de eetvoorkeuren." : "Bevat kip en past niet bij vegetarisch." })),
     days: context.openDates.map((date, index) => ({ date, recipe_id: eligible[index] ?? null, proposal: eligible[index] ? null : { title: `Nieuw recept ${date}`, meal: "dinner", servings: context.people, minutes: 20, ingredients: [{ name: "Tomaat", amount: 500, unit: "g" }], instructions: "Snijd de tomaten en maak er een warme maaltijd van.", tags: ["Vegetarisch"] }, reason: eligible[index] ? "Gekozen uit je receptenboek." : "Nieuw voorstel omdat er te weinig passende recepten zijn." })),
@@ -124,6 +126,40 @@ test("unknown, unsuitable, repeated recipes and missing dates reject the whole A
     await assert.rejects(generateDinnerMenu(week, before.revision, "manual", now));
     assert.deepEqual(readState(), before); assert.equal(menuRuns()[0].status, "failed");
   }
+});
+test("an inconsistent recipe selection is corrected once before anything is scheduled", async () => {
+  for (const scenario of ["omitted", "unknown", "unsuitable", "repeat"]) {
+    updateState(readState().revision, state => { state.meals = []; state.menuProposals = []; });
+    const before = readState();
+    let attempts = 0;
+    const count = mockModel((context, body) => {
+      assert.deepEqual(readState(), before);
+      const menu = output(context, ["linzen"]);
+      if (attempts++ === 0) {
+        if (scenario === "omitted") { menu.days[0].recipe_id = null; menu.days[0].proposal = { ...menu.days[1].proposal!, title: "Extra nieuw gerecht" }; }
+        if (scenario === "unknown") menu.days[0].recipe_id = "invented";
+        if (scenario === "unsuitable") menu.days[0].recipe_id = "kip";
+        if (scenario === "repeat") { menu.days[1].recipe_id = "linzen"; menu.days[1].proposal = null; }
+      } else {
+        const feedback = body.messages[2].content;
+        assert.match(feedback, /precies 1 verschillende recept-ID/);
+        assert.match(feedback, /\["linzen"\]/);
+      }
+      return menu;
+    });
+    const result = await generateDinnerMenu(week, before.revision, "manual", now);
+    assert.equal(count(), 2);
+    assert.equal(result.planned, 1); assert.equal(result.proposed, 6);
+    assert.deepEqual(readState().meals.map(meal => meal.recipeId), ["linzen"]);
+    assert.equal(menuRuns()[0].status, "completed");
+  }
+});
+test("persistent invalid selections stop after one correction and keep the planning intact", async () => {
+  const before = readState();
+  const count = mockModel(context => { const menu = output(context, ["linzen"]); menu.days[0].recipe_id = "kip"; return menu; });
+  await assert.rejects(generateDinnerMenu(week, before.revision, "manual", now), /na een herstelpoging.*niets ingepland/);
+  assert.equal(count(), 2); assert.deepEqual(readState(), before);
+  assert.equal(menuRuns()[0].status, "failed");
 });
 test("concurrent household changes are kept and stale model output is not applied", async () => {
   const before = readState();
