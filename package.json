@@ -13,6 +13,7 @@
     "jumbo:login": "bash scripts/jumbo-login.sh"
   },
   "dependencies": {
+    "@aws-sdk/client-sesv2": "^3.1192.0",
     "@modelcontextprotocol/sdk": "^1.27.1",
     "lucide-react": "^0.468.0",
     "next": "^16.2.0",

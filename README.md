@@ -19,6 +19,7 @@ The app works without an AI key or a Jumbo connection. Four editable starter rec
 ## What works
 
 - Separate household-member logins, salted scrypt passwords, signed HTTP-only sessions, and a shared household.
+- Personal email subscriptions for menu readiness, verified Jumbo-list readiness, shopping issues, order reminders and exhausted automatic-menu attempts; each member has separate opt-outs.
 - Recipe creation, editing and deletion; structured ingredients, servings, minutes, instructions, and tags.
 - A delivery-week breakfast/lunch/dinner/snack planner with serving adjustments: Thursday delivery means Thursday through Wednesday.
 - Automatic ingredient aggregation, compatible unit conversion, pantry subtraction, recurring weekly essentials, and household additions.
@@ -38,7 +39,7 @@ Set `OPENAI_API_KEY` in `.env.local` (or `.env` for Docker). Default model: `gpt
 
 Ingredient arithmetic, pantry subtraction, manual changes and shopping-list calculations do not use AI. Ordinary chat uses one provider request; reading Jumbo lists can use up to four requests to feed tool results back to the model. Each chat request is limited to 4,096 generated tokens and separately counted against the household allowance. A turn is bounded to five tool calls and 55 seconds. Model tool calls are validated before any household change is saved. The assistant's Jumbo tools are read-only; sending shopping items to Jumbo remains an explicit action on the Shopping screen.
 
-Dinner-menu generation uses one structured AI request, bounded to 6,000 output tokens and 50 seconds, against the same household limits. It sends eating preferences, servings, saved dinner-recipe summaries and relevant planned meals. It assesses every available candidate from its ingredients and tags; it does not rely on a vegetarian tag alone. New suggestions are drafts, not automatically saved recipes.
+Dinner-menu generation uses a structured AI request with at most one corrective request for invalid output, each bounded to 6,000 output tokens within one shared 50-second deadline, against the same household limits. It sends eating preferences, servings, saved dinner-recipe summaries and relevant planned meals. It assesses every available candidate from its ingredients and tags; it does not rely on a vegetarian tag alone. New suggestions are drafts, not automatically saved recipes.
 
 Hard monthly allowances default to **2,000,000 input tokens / 40,000 output tokens**, shared across the household, resetting by UTC calendar month. Configure `AI_MONTHLY_INPUT_TOKENS` and `AI_MONTHLY_OUTPUT_TOKENS`. The app reserves a conservative allowance before each request and reconciles it to provider-reported usage. An uncertain network failure retains the reservation. These are **token ceilings, not a euro-denominated billing guarantee**. Set a monetary limit in your provider account too. Actual prices depend on your configured model.
 
@@ -57,6 +58,32 @@ To automate planning, enable **Avondmenu automatisch invullen** and choose a pla
 Use **Onze week → Vul lege dagen** to generate immediately for the selected period. Navigate with **Volgende week** when preparing the next delivery. Only coming empty dinner slots are considered; existing meals, other meal slots and current proposals are preserved. Suitable saved recipes are used at most once in the period. When too few are available, the remaining dates receive proposals with explicit portions, ingredients and preparation. **Bewaar en plan in** atomically saves that recipe and its dinner slot; **Voorstel overslaan** removes a draft. Proposed ingredients are excluded from groceries until acceptance. Changes to preferences, servings or delivery configuration invalidate old drafts.
 
 The panel shows dinner/proposal counts, the automatic schedule, last completion and failures. Missing credentials, quota limits, invalid model output and concurrent household edits preserve the existing menu. Shared token accounting is used by chat and menu generation. A durable per-period lease prevents concurrent generation. A successful scheduled run is not repeated; failures retry at most three times, at least 15 minutes apart. Manual generation can be retried explicitly. An expired running lease can recover after a restart. No SQLite transaction is held during the AI request; meals, proposals and success status are committed together after checking the original household revision.
+
+## Personal email notifications
+
+Each member opens **Huishouden → E-mailmeldingen**, enters their own address and enables the desired categories. Subscriptions default to off until that member opts in. Preferences are stored separately from shared household settings; the API always acts on the authenticated member and never returns another member's email or unsubscribe token.
+
+- **Weekmenu klaar:** after a successfully committed menu, with the selected recipes and any proposals still needing acceptance.
+- **Jumbo-lijst klaar:** only after independent product read-back confirms the send. Includes product names, explains that quantities are not confirmed, and never claims an order was placed.
+- **Boodschappen hebben aandacht nodig:** unresolved/unavailable product choices or an unconfirmed send. A successful send cancels a still-pending attention message.
+- **Bestelherinnering:** individually configurable 1–6 days before the preferred delivery day, at a chosen household-local time. Missed reminders are caught up while delivery is still in the future. It cannot detect completed Jumbo orders or reserve slots.
+- **Automatische voorbereiding mislukt:** after the third failed scheduled menu attempt, with a link to retry or plan manually. A later successful menu cancels an unsent failure message.
+
+Events are deduplicated by category and delivery week (reminders additionally by member); repeated clicks or scheduler polls do not send additional messages. A persistent SQLite outbox waits two minutes and combines nearby menu/list-ready events for each recipient, respecting that recipient's category switches. The server processes mail every minute, retries failed deliveries up to three times, and expires messages older than two days. Preference changes and opt-outs cancel queued mail; changing email or re-subscribing invalidates previous tokens. A send already in flight cannot be recalled. Provider acceptance and local acknowledgement are not transactional, so an interrupted/ambiguous delivery can rarely be duplicated on retry.
+
+Every email has a no-login opt-out link and `List-Unsubscribe`/one-click headers. Opening the link shows confirmation; only POST unsubscribes, so mail scanners following GET links do not opt people out. Unsubscribe affects only that member, is idempotent and disables all categories through the main switch.
+
+### Amazon SES setup
+
+Mail uses the AWS SDK credential chain and **Amazon SES v2**. Set:
+
+```dotenv
+AWS_REGION=eu-west-1
+EMAIL_FROM=weektable@your-verified-domain.example
+APP_URL=https://your-public-weektable-address
+```
+
+Verify the sender address/domain in SES in that region and enable SES production access to send to unverified recipient addresses (in the SES sandbox, recipients must also be verified). On GitHub, set production environment variable **EMAIL_FROM**, or set it directly in the existing application secret. AWS deployment sets `APP_URL` to the CloudFront site URL and supplies the instance role's `ses:SendEmail` permission; IMDSv2 hop limit 2 allows Docker to retrieve role credentials without static AWS keys. No SES identity can be automatically verified without an address/domain you control. Until these values are configured, settings show that mail is unavailable and no provider requests are made. Provider failures are visible in the member's email settings without exposing provider responses.
 
 ## Connect Jumbo
 

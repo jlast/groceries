@@ -22,6 +22,7 @@ jobs:
       STACK_NAME: groceries-production
       HOUSEHOLD_INVITE_CODE: ${{ secrets.HOUSEHOLD_INVITE_CODE }}
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      EMAIL_FROM: ${{ vars.EMAIL_FROM }}
     steps:
       - uses: actions/checkout@v4
       - name: Check deployment settings
@@ -131,7 +132,7 @@ jobs:
           data = json.load(open(path))
           if not data.get('JUMBO_MCP_TOKEN'):
               data['JUMBO_MCP_TOKEN'] = secrets.token_hex(32)
-          for name in ('HOUSEHOLD_INVITE_CODE', 'OPENAI_API_KEY'):
+          for name in ('HOUSEHOLD_INVITE_CODE', 'OPENAI_API_KEY', 'EMAIL_FROM'):
               value = os.environ.get(name, '')
               if '\n' in value or '\r' in value:
                   raise SystemExit(f'{name} must be a single line.')

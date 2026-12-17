@@ -9,6 +9,7 @@ import { ingredientKey, plusDays, shoppingForWeek } from "@/lib/planning";
 import { deliveryWeekStart, localDateTime } from "@/lib/delivery";
 import type { MenuRun } from "@/lib/menu-schema";
 import { MenuPlanningPanel } from "./menu-planning-panel";
+import { NotificationSettings } from "./notification-settings";
 import type { ProductMatch } from "@/lib/jumbo-matching";
 import type { RecipeImage } from "@/lib/recipe-images";
 import { JumboSendReceipt, type JumboVerification } from "./jumbo-send-receipt";
@@ -62,7 +63,11 @@ export default function HouseholdApp() {
   useEffect(() => { refresh().catch(e => setError(e.message)); }, [refresh]);
   useEffect(() => { setChatOpen(window.matchMedia("(min-width: 1051px)").matches); }, []);
   useEffect(() => { dialogRevision.current = dialog ? data?.revision : undefined; }, [dialog]);
-  useEffect(() => { setWeek(null); setMenuError(""); }, [data?.settings.deliveryDay, data?.settings.timezone]);
+  useEffect(() => {
+    const params = new URLSearchParams(location.search), targetWeek = params.get("week");
+    setWeek(targetWeek && /^\d{4}-\d{2}-\d{2}$/.test(targetWeek) && !Number.isNaN(Date.parse(targetWeek)) ? targetWeek : null); setMenuError("");
+  }, [data?.settings.deliveryDay, data?.settings.timezone]);
+  useEffect(() => { const target = new URLSearchParams(location.search).get("tab"); if (target === "week" || target === "shopping" || target === "household") setTab(target); }, []);
   useEffect(() => {
     const timer = setInterval(() => { if (document.visibilityState === "visible" && tab !== "household" && !dialog && !productItem && !busy && !chatBusy && !menuBusy && !jumboBusy && !productSend) refresh().catch(() => {}); }, 30000);
     return () => clearInterval(timer);
@@ -221,6 +226,7 @@ export default function HouseholdApp() {
       <section className="panel product-panel"><div className="section-heading"><div><h2>Zoek een Jumbo-product</h2><p>Zoek live via je verbonden MCP. Prijzen en voorraad kunnen veranderen.</p></div></div><form className="product-search" onSubmit={e => { e.preventDefault(); jumboOperation({ operation: "search", query: productQuery }); }}><input aria-label="Product zoeken" placeholder="Bijv. havermelk, pasta, spinazie…" value={productQuery} onChange={e => setProductQuery(e.target.value)} maxLength={120} required /><button className="button" disabled={!jumbo?.connected || jumboBusy}><Search size={16} />Zoeken</button></form>{jumboError && jumboOperationType === "search" && <p className="error" role="alert">{jumboError}</p>}{jumboResult !== null && <div className="jumbo-result"><h3>Antwoord van Jumbo</h3><pre>{JSON.stringify(jumboResult, null, 2)}</pre></div>}</section></div>}
       {tab === "household" && <>
         <SettingsForm settings={data.settings} revision={data.revision} busy={busy} save={save} />
+        <NotificationSettings name={data.member.name} />
         <section className="panel members-panel">
           <div className="section-heading"><div><h2>Iedereen aan tafel</h2><p>Alle leden kunnen plannen aanpassen en toekomstige bestellingen goedkeuren.</p></div><Users size={21} /></div>
           <div className="members-list">{data.members.map(member => <div key={member.id}><span className="member-avatar">{member.name[0].toUpperCase()}</span><strong>{member.name}</strong><span className="pill muted">{member.id === data.member.id ? "Jij" : "Lid"}</span></div>)}</div>

@@ -42,6 +42,7 @@ beforeEach(() => {
   globalThis.fetch = originalFetch; process.env.OPENAI_API_KEY = "offline-menu-key";
   delete process.env.AI_MONTHLY_INPUT_TOKENS; delete process.env.AI_MONTHLY_OUTPUT_TOKENS;
   db().prepare("DELETE FROM menu_runs").run(); db().prepare("DELETE FROM usage").run();
+  db().exec("DELETE FROM email_deliveries; DELETE FROM email_events;");
   updateState(readState().revision, state => {
     state.settings = { ...defaultSettings, deliveryDay: 4, preparationDay: 3, preparationTime: "18:00", people: 4, preferences: "Vegetarisch, geen kip", menuAutomationEnabled: true };
     state.recipes = [recipe("linzen"), recipe("kip", true)]; state.meals = []; state.menuProposals = []; state.pantry = []; state.manualItems = []; state.checked = {};
@@ -70,6 +71,8 @@ test("plans Thursday–Wednesday from appropriate saved dinner recipes and leave
   assert.equal(state.meals[0].servings, 4); assert.equal(state.menuProposals?.length, 6);
   assert.deepEqual([state.meals[0].date, ...state.menuProposals!.map(item => item.date)].sort(), dates);
   assert.equal(menuRuns()[0].status, "completed");
+  const mailEvent = db().prepare("SELECT kind,body FROM email_events").get();
+  assert.equal(mailEvent?.kind, "menu_ready"); assert.match(String(mailEvent?.body), /Maaltijd linzen/);
   const shopping = shoppingForWeek(state.meals, state.recipes, [], []);
   assert.equal(shopping.find(item => item.name === "Linzen")?.amount, 400);
   assert.equal(shopping.some(item => item.name === "Tomaat"), false);
@@ -230,6 +233,17 @@ test("an exhausted crashed schedule is marked failed instead of remaining busy f
   const count = mockModel(context => output(context));
   await generateDinnerMenu(week, readState().revision, "schedule", now);
   assert.equal(count(), 0); assert.equal(menuRuns()[0].status, "failed"); assert.match(menuRuns()[0].message, /onderbroken/);
+});
+test("automatic failures notify once only after the final scheduled attempt", async () => {
+  globalThis.fetch = async () => Response.json({ error: "private provider details" }, { status: 429 });
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await assert.rejects(runScheduledMenu(new Date(now.getTime() + attempt * 16 * 60000)));
+    const eventCount = db().prepare("SELECT count(*) AS n FROM email_events WHERE kind='preparation_failed'").get()?.n;
+    assert.equal(eventCount, attempt === 2 ? 1 : 0);
+  }
+  await runScheduledMenu(new Date(now.getTime() + 49 * 60000));
+  assert.equal(db().prepare("SELECT count(*) AS n FROM email_events WHERE kind='preparation_failed'").get()?.n, 1);
+  assert.equal(readState().meals.length, 0);
 });
 test("older settings clients do not accidentally turn menu automation off", () => {
   const before = readState();

@@ -6,6 +6,7 @@ import { plusDays } from "./planning";
 import { mealSchema } from "./schema";
 import { menuResponseSchema, type MenuRun } from "./menu-schema";
 import { requestAiCompletion } from "./ai";
+import { notify } from "./notifications";
 
 type Source = "manual" | "schedule";
 function validateMenu(menu: z.infer<typeof menuResponseSchema>, candidateIds: Set<string>, openDates: string[], existingTitles: string[], people: number) {
@@ -120,6 +121,8 @@ export async function generateDinnerMenu(week: string, revision: number, source:
       finish("completed", menu.days.some(day => day.proposal) ? "Het avondmenu is samengesteld. Nieuwe receptvoorstellen staan klaar om te kiezen." : "Je avondmenu is aangevuld met recepten uit je receptenboek.");
       database.exec("COMMIT");
     } catch (error) { database.exec("ROLLBACK"); throw error; }
+    const overview = menu.days.map(day => `${day.date}: ${day.recipe_id ? candidates.find(recipe => recipe.id === day.recipe_id)!.title : `${day.proposal!.title} (voorstel, nog te kiezen)`}`).join("\n");
+    notify("menu_ready", week, `${chosenIds.length} avonden ingepland. ${menu.days.length - chosenIds.length} nieuwe receptvoorstellen wachten op je keuze.\n\n${overview}\n\nBestaande maaltijden zijn behouden. Nieuwe voorstellen worden pas opgeslagen en ingepland nadat je ze kiest.`, now);
     return { week, planned: chosenIds.length, proposed: menu.days.length - chosenIds.length, message: `${chosenIds.length} avonden ingepland · ${menu.days.length - chosenIds.length} nieuwe receptvoorstellen.` };
   } catch (error) {
     const invalid = error instanceof z.ZodError || error instanceof SyntaxError;

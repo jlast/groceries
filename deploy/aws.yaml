@@ -124,6 +124,9 @@ Resources:
               - Effect: Allow
                 Action: [ecr:BatchCheckLayerAvailability, ecr:GetDownloadUrlForLayer, ecr:BatchGetImage]
                 Resource: [!GetAtt Repository.Arn, !GetAtt JumboRepository.Arn]
+              - Effect: Allow
+                Action: ses:SendEmail
+                Resource: !Sub arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/*
   ServerProfile:
     Type: AWS::IAM::InstanceProfile
     Properties:
@@ -151,7 +154,8 @@ Resources:
       SecurityGroupIds: [!Ref WebSecurityGroup]
       MetadataOptions:
         HttpTokens: required
-        HttpPutResponseHopLimit: 1
+        # The app's AWS SDK uses IMDSv2 credentials from the instance role through Docker.
+        HttpPutResponseHopLimit: 2
       BlockDeviceMappings:
         - DeviceName: /dev/xvda
           Ebs:

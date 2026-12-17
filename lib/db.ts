@@ -24,6 +24,10 @@ export function db() {
     CREATE TABLE IF NOT EXISTS menu_runs (week TEXT PRIMARY KEY, status TEXT NOT NULL, started_at TEXT NOT NULL, finished_at TEXT, message TEXT NOT NULL, attempts INTEGER NOT NULL, lease_until INTEGER NOT NULL, source TEXT NOT NULL, token TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS recipe_images (recipe_id TEXT PRIMARY KEY, status TEXT NOT NULL, image_id TEXT, error TEXT NOT NULL, token TEXT NOT NULL, started_at TEXT NOT NULL, lease_until INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS image_usage (month TEXT PRIMARY KEY, count INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS notification_preferences (member_id TEXT PRIMARY KEY, data TEXT NOT NULL, token TEXT NOT NULL UNIQUE);
+    CREATE TABLE IF NOT EXISTS email_events (id TEXT PRIMARY KEY, kind TEXT NOT NULL, week TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS email_deliveries (id INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL, member_id TEXT NOT NULL, token TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, available_at INTEGER NOT NULL, lease_until INTEGER NOT NULL DEFAULT 0, claim TEXT, last_error TEXT, UNIQUE(event_id,member_id));
+    CREATE INDEX IF NOT EXISTS email_delivery_queue ON email_deliveries(status,available_at);
   `);
   if (!database.prepare("PRAGMA table_info(menu_runs)").all().some(column => column.name === "token")) database.exec("ALTER TABLE menu_runs ADD COLUMN token TEXT NOT NULL DEFAULT ''");
   database.prepare("INSERT OR IGNORE INTO state VALUES (1, 0, ?)").run(JSON.stringify({ settings: defaultSettings, recipes: starterRecipes, meals: [], pantry: [], manualItems: [], checked: {}, lastPreparation: null }));

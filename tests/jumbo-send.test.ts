@@ -38,6 +38,7 @@ await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
 process.env.JUMBO_MCP_URL = `http://127.0.0.1:${(server.address() as { port: number }).port}/mcp`;
 beforeEach(() => {
   writes = 0; onSearch = undefined; rows = []; basketIds = []; omitTomato = false;
+  db().exec("DELETE FROM email_deliveries; DELETE FROM email_events;");
   updateState(readState().revision, state => { state.meals = []; state.checked = {}; state.jumboProducts = {}; state.manualItems = [
     { id: "milk", name: "Melk", amount: 1000, unit: "ml", manual: true, completed: false, sources: [] },
     { id: "tomato", name: "Snoeptomaten", amount: 500, unit: "g", manual: true, completed: false, sources: [] },
@@ -58,12 +59,15 @@ test("after choosing the uncertain item only product-only sync is called", async
   assert.equal(result.products_only, true); assert.equal(writes, 1);
   assert.equal(result.added.length, 2); assert.equal(result.unchanged.length, 0);
   assert.ok(result.verification.products.every(product => !product.before_present && product.after_present));
+  assert.equal(db().prepare("SELECT count(*) AS n FROM email_events WHERE kind='list_ready'").get()?.n, 1);
 });
 test("a claimed success missing a requested SKU in independent reads is rejected", async () => {
   updateState(readState().revision, state => { state.jumboProducts = { "melk|ml": milk, "snoeptomaten|g": tomato }; });
   omitTomato = true;
   await assert.rejects(sendProductList("2026-12-10", readState().revision), /Snoeptomaten.*niet onafhankelijk terug/);
   assert.equal(writes, 1);
+  assert.equal(db().prepare("SELECT count(*) AS n FROM email_events WHERE kind='list_ready'").get()?.n, 0);
+  assert.equal(db().prepare("SELECT count(*) AS n FROM email_events WHERE kind='attention'").get()?.n, 1);
 });
 test("only products actually present before sending count as already present", async () => {
   updateState(readState().revision, state => { state.jumboProducts = { "melk|ml": milk, "snoeptomaten|g": tomato }; });

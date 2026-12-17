@@ -6,6 +6,7 @@ import { chooseProductMatch, type ProductMatch } from "./jumbo-matching";
 import type { Ingredient } from "./schema";
 import { z } from "zod";
 import { jumboShoppingListSchema } from "./jumbo-sync";
+import { notify } from "./notifications";
 
 export function productDemands(state: ReturnType<typeof readState>, week: string) {
   const demands = new Map<string, Ingredient>();
@@ -36,9 +37,11 @@ export async function prepareProductBatch(week: string, revision: number, offset
   if (readState().revision !== revision) throw new ConflictError();
   const changed = matches.some(match => match.selected && JSON.stringify(state.jumboProducts?.[match.key]) !== JSON.stringify(match.selected));
   const next = changed ? updateState(revision, state => { state.jumboProducts ??= {}; for (const match of matches) if (match.selected) state.jumboProducts[match.key] = match.selected; }) : state;
+  const pending = matches.filter(match => !match.selected);
+  if (pending.length) notify("attention", week, `Voor een aantal boodschappen moet je nog een Jumbo-product of vervanger kiezen, waaronder:\n${pending.map(match => `• ${match.ingredient.name}: ${match.reason}`).join("\n")}\n\nDe lijst is nog niet volledig verstuurd. Open Weektable om de productkeuzes af te maken.`);
   return { revision: next.revision, matches, total: demands.length, next_offset: offset + batch.length < demands.length ? offset + batch.length : null };
 }
-export async function sendProductList(week: string, revision: number) {
+async function performProductSend(week: string, revision: number) {
   const state = readState(); if (state.revision !== revision) throw new ConflictError();
   const demands = productDemands(state, week);
   const items = demands.map(({ key, ingredient }) => ({ ...ingredient, sku: state.jumboProducts?.[key]?.sku }));
@@ -72,6 +75,14 @@ export async function sendProductList(week: string, revision: number) {
   const records = verification.products.map(product => ({ id: realRow(after, product.sku)!.id!, term: "", sku: product.sku, action: product.action }));
   const metadata = new Map(result.shopping_list.items.flatMap(row => row.sku && row.product?.sku === row.sku ? [[row.sku, row.product] as const] : []));
   for (const product of Object.values(state.jumboProducts ?? {})) if (!metadata.has(product.sku)) metadata.set(product.sku, product);
+  notify("list_ready", week, `${verification.products.length} gekozen producten zijn na verzending teruggelezen in de actieve Jumbo-lijst:\n\n${verification.products.map(product => `• ${product.title}`).join("\n")}\n\nDe productcodes zijn gecontroleerd via de Jumbo-API. Aantallen en verpakkingen zijn daarmee niet bevestigd. Controleer je lijst bij Jumbo, kies een beschikbaar bezorgmoment en rond de bestelling zelf af. Weektable heeft geen bestelling geplaatst.`);
   return { ...result, added: records.filter(row => row.action === "added"), updated: records.filter(row => row.action === "updated"), unchanged: records.filter(row => row.action === "unchanged"), verification,
     shopping_list: { ...after, basket_derived_ids: [...excludedIds()], items: after.items.map(row => ({ ...row, product: row.product ?? metadata.get(row.sku ?? "") ?? null })) } };
+}
+export async function sendProductList(week: string, revision: number) {
+  try { return await performProductSend(week, revision); }
+  catch (error) {
+    if (!(error instanceof ConflictError)) notify("attention", week, "De verzending naar je Jumbo-boodschappenlijst is niet volledig bevestigd. Er kunnen al producten zijn toegevoegd. Open Weektable en ververs de Jumbo-lijst om de actuele inhoud te controleren voordat je opnieuw verstuurt.");
+    throw error;
+  }
 }

@@ -22,7 +22,7 @@ else:
 
 exports = "\n".join(
     f"export {name}={shlex.quote(os.environ[name])}"
-    for name in ("AWS_REGION", "APP_IMAGE", "JUMBO_IMAGE", "AppSecretArn", "OriginSecretArn")
+    for name in ("AWS_REGION", "APP_IMAGE", "JUMBO_IMAGE", "AppSecretArn", "OriginSecretArn", "SiteUrl")
 )
 script = exports + "\n" + Path("deploy/ec2-deploy.sh").read_text()
 helper = shlex.quote(Path("deploy/jumbo-connect.py").read_text())

@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 : "${AppSecretArn:?Missing app secret ARN}" "${OriginSecretArn:?Missing origin secret ARN}"
-: "${AWS_REGION:?Missing AWS region}" "${APP_IMAGE:?Missing app image}" "${JUMBO_IMAGE:?Missing MCP image}"
+: "${AWS_REGION:?Missing AWS region}" "${APP_IMAGE:?Missing app image}" "${JUMBO_IMAGE:?Missing MCP image}" "${SiteUrl:?Missing site URL}"
 
 for ((attempt = 0; attempt < 120; attempt++)); do
   if [ -f /var/lib/weektable-ready ]; then break; fi
@@ -20,6 +20,7 @@ aws secretsmanager get-secret-value --region "$AWS_REGION" --secret-id "$OriginS
   --query SecretString --output text > /srv/weektable/origin-key
 python3 - <<'PY'
 import json
+import os
 from pathlib import Path
 base = Path('/srv/weektable')
 settings = json.loads((base / 'settings.json').read_text())
@@ -28,11 +29,12 @@ if len(settings.get('AUTH_SECRET', '')) < 32 or not settings.get('HOUSEHOLD_INVI
 if len(settings.get('JUMBO_MCP_TOKEN', '')) < 32:
     raise SystemExit('Missing MCP authentication token.')
 settings.update(NODE_ENV='production', DATABASE_PATH='/app/data/weektable.sqlite',
-                JUMBO_MCP_URL='http://weektable-jumbo:3000/mcp')
+                JUMBO_MCP_URL='http://weektable-jumbo:3000/mcp',
+                AWS_REGION=os.environ['AWS_REGION'], APP_URL=os.environ['SiteUrl'])
 with (base / 'runtime.env').open('w') as target:
     for name in ('AUTH_SECRET', 'HOUSEHOLD_INVITE_CODE', 'OPENAI_API_KEY', 'OPENAI_MODEL', 'OPENAI_IMAGE_MODEL', 'AI_MONTHLY_IMAGES',
                  'AI_MONTHLY_INPUT_TOKENS', 'AI_MONTHLY_OUTPUT_TOKENS', 'NODE_ENV', 'DATABASE_PATH',
-                 'JUMBO_MCP_URL', 'JUMBO_MCP_TOKEN'):
+                 'JUMBO_MCP_URL', 'JUMBO_MCP_TOKEN', 'EMAIL_FROM', 'AWS_REGION', 'APP_URL'):
         if name in settings:
             value = str(settings[name])
             if '\n' in value or '\r' in value:
