@@ -7,7 +7,7 @@ test("configure a Thursday delivery week, fill dinners and choose an unsaved rec
   const registration = await page.request.post("/api/auth", { headers: { Origin: origin }, data: { mode: "register", name: "Menu Cook", password: "a-good-long-test-password", invite: "e2e-household-invite" } });
   expect(registration.ok()).toBe(true);
   await page.goto("/");
-  await page.getByRole("button", { name: "Huishouden", exact: true }).first().click();
+  await page.getByRole("button", { name: "Instellingen", exact: true }).first().click();
   const closeAssistant = page.getByRole("button", { name: "Assistent sluiten" });
   if (await closeAssistant.isVisible()) await closeAssistant.click();
   await page.getByLabel("Gewenste bezorgdag").selectOption("4");
@@ -52,7 +52,7 @@ test("configure a Thursday delivery week, fill dinners and choose an unsaved rec
     await route.fulfill({ json: { week: generatedWeek, planned: 1, proposed: 6, message: "1 avond ingepland · 6 nieuwe receptvoorstellen." } });
   });
   await page.reload();
-  await page.getByRole("button", { name: "Onze week", exact: true }).first().click();
+  await page.getByRole("button", { name: "Bestelling", exact: true }).first().click();
   if (await closeAssistant.isVisible()) await closeAssistant.click();
   await page.getByRole("button", { name: "Volgende week", exact: true }).click();
   await expect(page.locator(".day-heading").first()).toContainText("do");
@@ -60,6 +60,7 @@ test("configure a Thursday delivery week, fill dinners and choose an unsaved rec
   const menu = page.getByRole("region", { name: "Je avondmenu" });
   await menu.getByRole("button", { name: "Vul lege dagen", exact: true }).click();
   await expect(menu.getByText("1 van de 7 avonden ingepland · 6 receptvoorstellen")).toBeVisible();
+  await page.getByText("Weekrooster", { exact: true }).click();
   const preparedMeal = page.getByRole("button", { name: /Avondeten: Pasta met citroen en spinazie/ }).first();
   await expect(preparedMeal).toContainText("Opwarmen · maak woensdag");
   await preparedMeal.click();
@@ -67,15 +68,17 @@ test("configure a Thursday delivery week, fill dinners and choose an unsaved rec
   await expect(mealDialog.getByLabel("Voorbereiden op", { exact: false })).toHaveValue(plusDays(generatedWeek, -1));
   await mealDialog.getByRole("button", { name: "Venster sluiten" }).click();
   await expect(menu.getByRole("heading", { name: proposalRecipe.title })).toBeVisible();
-  await page.getByRole("button", { name: "Boodschappenlijst" }).first().click();
+  await page.getByRole("button", { name: "Bestelling", exact: true }).first().click();
+  await page.getByRole("button", { name: /^Boodschappenlijst/ }).click();
   await expect(page.locator(".shopping-items").getByText("Pompoen", { exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "Onze week", exact: true }).first().click();
+  await page.getByRole("button", { name: "Bestelling", exact: true }).first().click();
   await menu.locator(".menu-proposal").first().getByRole("button", { name: "Bewaar en plan in" }).click();
   await expect(menu.getByText("2 van de 7 avonden ingepland · 5 receptvoorstellen")).toBeVisible();
-  await page.getByRole("button", { name: "Boodschappenlijst" }).first().click();
+  await page.getByRole("button", { name: "Bestelling", exact: true }).first().click();
+  await page.getByRole("button", { name: /^Boodschappenlijst/ }).click();
   await expect(page.locator(".shopping-items").getByText("Pompoen", { exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole("navigation").last().getByRole("button", { name: "Onze week", exact: true }).click();
+  await page.getByRole("navigation").last().getByRole("button", { name: "Bestelling", exact: true }).click();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await menu.locator(".menu-proposal").first().screenshot({ path: "test-results/menu-proposal-mobile.png" });
 });
@@ -97,13 +100,14 @@ test("a partial menu shows its saved dinner and lets the household retry remaini
     generatedWeek = route.request().postDataJSON().week;
     await route.fulfill({ json: { week: generatedWeek, planned: 1, proposed: 0, partial: true, message: warning } });
   });
-  await page.goto("/");
+  await page.goto("/?tab=week");
   await page.getByRole("button", { name: "Volgende week", exact: true }).click();
   const menu = page.getByRole("region", { name: "Je avondmenu" });
   await menu.getByRole("button", { name: "Vul lege dagen", exact: true }).click();
   await expect(menu.getByText("1 van de 7 avonden ingepland · 0 receptvoorstellen")).toBeVisible();
   await expect(menu.getByRole("alert")).toHaveText(warning);
   await expect(menu.getByRole("button", { name: "Vul lege dagen", exact: true })).toBeEnabled();
+  await page.getByText("Weekrooster", { exact: true }).click();
   await expect(page.getByRole("button", { name: /Avondeten: Pasta met citroen en spinazie/ })).toBeVisible();
 });
 
@@ -127,10 +131,49 @@ test("the prep day shows every dish to cook and totals portions for shared batch
       ],
     } });
   });
-  await page.goto("/");
+  await page.goto("/?tab=week");
+  await page.getByText("Weekrooster", { exact: true }).click();
   const prep = page.getByRole("region", { name: /Voorbereiden op maandag/ });
   await expect(prep.getByRole("button", { name: /Pasta met citroen.*6 porties.*maandag en dinsdag/ })).toBeVisible();
   await expect(prep.getByRole("button", { name: /Andijviestamppot.*3 porties.*woensdag/ })).toBeVisible();
   await prep.getByRole("button", { name: /Andijviestamppot/ }).click();
   await expect(page.getByRole("dialog").getByRole("textbox", { name: "Naam van het recept" })).toHaveValue("Andijviestamppot");
+});
+
+test("today combines batch servings and the cooking assistant returns to the current step", async ({ page }) => {
+  const origin = "http://127.0.0.1:3100";
+  expect((await page.request.post("/api/auth", { headers: { Origin: origin }, data: { mode: "register", name: "Today Cook", password: "a-good-long-test-password", invite: "e2e-household-invite" } })).ok()).toBe(true);
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.route("**/api/state", async route => {
+    const data = await (await route.fetch()).json();
+    const today = new Date().toISOString().slice(0, 10), tomorrow = plusDays(today, 1);
+    const recipe = { ...data.recipes[0], id: "batch-test", title: "Testhutspot", servings: 3, ingredients: [{ name: "Wortel", amount: 300, unit: "g" }], instructions: "Snijd de wortels.\nKook de wortels." };
+    await route.fulfill({ json: {
+      ...data, aiConfigured: true, settings: { ...data.settings, timezone: "UTC" }, recipes: [recipe],
+      meals: [
+        { id: "today-test", date: today, slot: "dinner", recipeId: recipe.id, servings: 3 },
+        { id: "tomorrow-test", date: tomorrow, prepDate: today, slot: "dinner", recipeId: recipe.id, servings: 3 },
+      ],
+    } });
+  });
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Vandaag", exact: true })).toBeVisible();
+  expect(await page.getByRole("navigation").last().getByRole("button").allTextContents()).toEqual(["Vandaag", "Bestelling", "Recepten"]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.getByRole("button", { name: "Start kookstand", exact: true }).click();
+  const cooking = page.getByRole("dialog", { name: "Testhutspot" });
+  await expect(cooking.getByText("600 g")).toBeVisible();
+  await cooking.getByRole("button", { name: "Begin met koken" }).click();
+  await expect(cooking.getByText("Snijd de wortels.")).toBeVisible();
+  await cooking.getByRole("button", { name: "Vraag over dit gerecht" }).click();
+  await expect(page.getByLabel("Bericht aan je keukenassistent")).toHaveValue(/Testhutspot.*6 porties.*stap 1/);
+  await page.getByRole("button", { name: "Assistent sluiten" }).click();
+  await expect(cooking.getByText("Snijd de wortels.")).toBeVisible();
+  await cooking.getByRole("button", { name: "Volgende stap" }).click();
+  await expect(cooking.getByText("Kook de wortels.")).toBeVisible();
+  await cooking.getByRole("button", { name: "Klaar", exact: true }).click();
+  await page.getByRole("button", { name: "Volgende dag" }).click();
+  await page.getByRole("button", { name: "Opwarmen", exact: true }).click();
+  await expect(cooking.getByText("Warm de voorbereide porties op om te serveren.")).toBeVisible();
+  await expect(cooking.getByRole("heading", { name: "Ingrediënten" })).toHaveCount(0);
 });

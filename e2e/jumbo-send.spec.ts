@@ -27,7 +27,8 @@ for (const cancel of [false, true]) test(cancel ? "cancelling an uncertain match
     const lines = [tomato, milk].map(product => ({ id: product.sku, sku: product.sku, title: product.title, quantity: 1 }));
     await route.fulfill({ json: { added: 2, basket: { id: "basket", lines } } });
   });
-  await page.goto("/"); await page.getByRole("button", { name: "Boodschappenlijst" }).first().click();
+  await page.goto("/"); await page.getByRole("button", { name: "Bestelling", exact: true }).first().click();
+  await page.getByRole("button", { name: /^Boodschappenlijst/ }).click();
   await page.getByRole("button", { name: "Naar Jumbo-mandje sturen" }).click();
   const dialog = page.getByRole("dialog", { name: "Jumbo-product kiezen" });
   await expect(dialog.getByText("Welke melkvariant bedoel je?")).toBeVisible(); expect(sent).toBe(0);

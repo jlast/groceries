@@ -113,3 +113,108 @@
 .planner-prep-recipe:hover, .planner-prep-recipe:focus-visible { background: #fff; }
 .planner-prep-recipe strong { color: #2c4936; font-size: 11px; }
 .planner-prep-recipe span { color: #52674f; font-size: 10px; line-height: 1.4; }
+
+/* Daily planning and the three main destinations. */
+.app-topbar { position: sticky; top: 0; z-index: 20; background: #fbfcf8; }
+.topbar-brand { display: inline-flex; align-items: center; gap: 8px; color: #284b38; font: 600 18px var(--serif); text-decoration: none; }
+.app-topbar .button, .app-topbar .profile-button { min-height: 44px; }
+.app-topbar .profile-button { width: 44px; border-radius: 50%; background: #e8eee1; color: #284b38; font-size: 16px; font-weight: 700; }
+.app-shell .sidebar nav button { font-size: 15px; min-height: 44px; }
+.app-page-heading { margin-bottom: 20px; align-items: center; gap: 12px; }
+.app-page-heading h1 { font-size: clamp(32px, 5vw, 48px); line-height: 1.1; }
+.app-page-heading > .button { margin-top: 0; }
+.app-shell .button, .app-shell .text-button { font-size: 14px; line-height: 1.35; }
+.app-shell .button { min-height: 44px; }
+.app-shell :is(.settings-form, .notification-settings, .stack-form) label { font-size: 14px; }
+.app-shell :is(.settings-form, .notification-settings, .stack-form) label small { font-size: 12px; }
+.app-shell :is(.settings-form, .notification-settings, .stack-form) label > :is(input:not([type="checkbox"]), select, textarea) { font-size: 16px; min-height: 44px; }
+.app-shell .form-note, .app-shell .section-heading p { font-size: 13px; line-height: 1.55; }
+.app-shell .form-note { color: #596850; }
+.app-shell .section-heading p { color: #596850; }
+.mobile-nav button { font-size: 12px; min-height: 44px; min-width: 64px; }
+
+.day-view { display: grid; gap: 24px; max-width: 920px; padding-bottom: 30px; }
+.day-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.day-toolbar > .icon-button { min-width: 44px; min-height: 44px; }
+.day-toolbar > div { display: grid; justify-items: center; gap: 4px; text-align: center; }
+.day-toolbar time { font-weight: 600; font-size: 17px; }
+.day-toolbar time::first-letter { text-transform: uppercase; }
+.day-section { min-width: 0; }
+.day-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.day-section h2 { font: 400 28px/1.1 var(--serif); }
+.day-cards { display: grid; gap: 12px; }
+.day-card { display: flex; overflow: hidden; min-width: 0; background: #fcfcf8; }
+.day-card-photo { width: clamp(100px, 24%, 185px); height: auto; object-fit: cover; flex-shrink: 0; }
+.day-card-content { min-width: 0; padding: 16px; flex: 1; display: grid; align-content: start; gap: 7px; }
+.day-card-label { display: flex; align-items: center; gap: 6px; color: #4b674a; font-size: 13px; font-weight: 700; }
+.day-card h3 { font: 400 25px/1.15 var(--serif); overflow-wrap: anywhere; }
+.day-card p:not(.day-card-label), .day-empty p { font-size: 15px; color: #52614c; line-height: 1.45; }
+.day-card-actions { display: flex; align-items: flex-start; gap: 10px 15px; flex-wrap: wrap; margin-top: 6px; }
+.day-card-actions .text-button, .day-empty .text-button { min-height: 44px; }
+.day-empty { padding: 16px; }
+
+.order-switch { display: flex; flex-wrap: wrap; gap: 5px; background: #eef1e8; border: 1px solid var(--border); border-radius: 11px; padding: 4px; margin: 0 0 18px; max-width: 490px; }
+.order-switch button { flex: 1; min-height: 44px; padding: 8px 12px; border-radius: 7px; font-size: 15px; font-weight: 600; color: #4c5d46; }
+.order-switch button.selected { background: white; color: #234532; }
+.order-switch button span { display: inline-block; margin-left: 4px; font-size: 12px; }
+.app-shell .week-control strong { font-size: 15px; }
+.app-shell .week-control .icon-button { min-width: 44px; min-height: 44px; }
+.planner-details { border: 1px solid var(--border); background: #fbfcf7; border-radius: 11px; padding: 12px; }
+.planner-details summary { font-size: 16px; padding: 8px 0; font-weight: 600; cursor: pointer; min-height: 44px; }
+.planner-details .section-heading { margin: 8px 0; }
+.order-assistant, .order-next { margin: 12px 0 16px; }
+.app-shell .shopping-item strong { font-size: 15px; }
+.app-shell .shopping-item small { font-size: 12px; }
+.app-shell .shopping-item .quantity { font-size: 13px; }
+.app-shell .recipe-title { font-size: 21px; }
+.app-shell .recipe-meta { font-size: 12px; }
+.app-shell .recipe-tags > span { font-size: 11px; }
+.recipe-assistant { margin-bottom: 10px; min-height: 44px; }
+
+.assistant-modal {
+  position: fixed; inset: 12px 12px 12px auto; margin: 0; padding: 0;
+  width: min(475px, calc(100% - 24px)); max-width: none; height: auto; max-height: none;
+  overflow: hidden;
+}
+.assistant-modal[open] { display: flex; flex-direction: column; }
+.assistant-modal > header { padding: 14px 18px; border-bottom: 1px solid var(--border); margin: 0; flex-shrink: 0; }
+.assistant-modal > header h2 { font-size: 26px; }
+.assistant-modal > header .icon-button, .cooking-modal > header .icon-button { min-width: 44px; min-height: 44px; }
+.assistant-modal .chat-panel { flex: 1; position: relative; inset: auto; width: 100%; height: auto; min-height: 0; border: 0; box-shadow: none; }
+.assistant-modal .chat-messages { min-height: 0; }
+.assistant-modal .chat-bubble, .assistant-modal .chat-suggestions button, .assistant-modal .chat-composer textarea { font-size: 16px; line-height: 1.5; }
+.assistant-modal .chat-composer form > div { justify-content: flex-end; }
+.assistant-modal .send-button { min-width: 44px; min-height: 44px; }
+body:has(.assistant-modal[open], .cooking-modal[open]) { overflow: hidden; }
+
+.cooking-modal { width: min(640px, calc(100% - 28px)); padding: 0; }
+.cooking-modal > header { padding: 16px 20px; margin: 0; border-bottom: 1px solid var(--border); }
+.cooking-modal > header h2 { font-size: 28px; }
+.cooking-body { padding: 18px 20px; display: grid; gap: 16px; }
+.cooking-body h3 { margin: 0 0 10px; font-size: 19px; }
+.cooking-context { color: #52674f; font-size: 16px; }
+.cooking-ingredients { padding: 0; margin: 0; list-style: none; }
+.cooking-ingredients li { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 17px; }
+.cooking-ingredients strong { flex-shrink: 0; }
+.cooking-step p { font-size: clamp(21px, 5vw, 30px); line-height: 1.45; overflow-wrap: anywhere; }
+.cooking-ask { justify-self: start; min-height: 44px; }
+.cooking-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding: 12px 20px max(16px, env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: #fbfcf7; position: sticky; bottom: 0; }
+.cooking-actions .button { min-height: 48px; font-size: 16px; }
+
+@media (max-width: 760px) {
+  .app-shell .main-content { padding: 20px 16px calc(88px + env(safe-area-inset-bottom)); }
+  .app-topbar { padding: 0 16px; }
+  .app-topbar .button > span { display: inline; }
+  .app-page-heading > .button { font-size: 14px; }
+  .app-shell .week-control { gap: 3px; flex-wrap: wrap; }
+  .app-shell .chat-composer { padding-bottom: max(14px, env(safe-area-inset-bottom)); }
+  .assistant-modal { position: fixed; inset: 0; width: 100%; height: 100dvh; margin: 0; max-width: 100%; border: 0; border-radius: 0; }
+  .assistant-modal > header { padding-top: max(12px, env(safe-area-inset-top)); }
+  .cooking-modal { inset: max(8px, env(safe-area-inset-top)) 8px auto; margin: 0 auto; max-height: calc(100dvh - max(8px, env(safe-area-inset-top)) - max(8px, env(safe-area-inset-bottom))); }
+}
+@media (max-width: 420px) {
+  .day-card-photo { width: 85px; }
+  .day-card-content { padding: 12px; }
+  .day-card h3 { font-size: 22px; }
+  .day-card-actions { gap: 3px; }
+}

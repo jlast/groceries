@@ -20,7 +20,8 @@ test("Jumbo basket displays prices, promotions, refresh, empty and error states 
     await route.fulfill({ status, json: response });
   });
   await page.goto("/");
-  await page.getByRole("button", { name: "Boodschappenlijst" }).first().click();
+  await page.getByRole("button", { name: "Bestelling", exact: true }).first().click();
+  await page.getByRole("button", { name: /^Boodschappenlijst/ }).click();
   const closeAssistant = page.getByRole("button", { name: "Assistent sluiten" });
   if (await closeAssistant.isVisible()) await closeAssistant.click();
   await expect(closeAssistant).not.toBeVisible();
@@ -47,7 +48,7 @@ test("Jumbo basket displays prices, promotions, refresh, empty and error states 
   response = { error: "Jumbo is tijdelijk niet bereikbaar." }; status = 502;
   await panel.getByRole("button", { name: "Winkelmandje vernieuwen" }).click();
   await expect(panel.getByRole("alert")).toHaveText("Jumbo is tijdelijk niet bereikbaar.");
-  await page.getByRole("navigation").last().getByRole("button", { name: "Receptenboek", exact: true }).click();
+  await page.getByRole("navigation").last().getByRole("button", { name: "Recepten", exact: true }).click();
   await expect(page.getByPlaceholder("Zoek recepten…")).toBeVisible();
   await page.locator(".collection-toolbar").screenshot({ path: "test-results/recipe-search-mobile.png" });
 });

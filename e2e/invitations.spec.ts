@@ -23,7 +23,7 @@ test("a household member can share a single-use link without exposing the invite
     await guestPage.getByLabel("Je naam").fill("Invite Guest");
     await guestPage.getByLabel("Wachtwoord", { exact: true }).fill("a-good-long-test-password");
     await join.click();
-    await expect(guestPage.getByRole("heading", { name: "Hier begint een fijne week." })).toBeVisible();
+    await expect(guestPage.getByRole("heading", { name: "Vandaag", exact: true })).toBeVisible();
     expect(new URL(guestPage.url()).hash).toBe("");
     const inviteLink = new URLSearchParams(new URL(link).hash.slice(1)).get("join");
     const reuse = await request.post("/api/auth", { headers, data: {

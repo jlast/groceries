@@ -31,7 +31,8 @@ test("choose, remember, send and clear a real Jumbo product for a shopping ingre
     await route.fulfill({ json: { added: 1, basket: { id: "basket", lines: [row] } } });
   });
   await page.goto("/");
-  await page.getByRole("button", { name: "Boodschappenlijst" }).first().click();
+  await page.getByRole("button", { name: "Bestelling", exact: true }).first().click();
+  await page.getByRole("button", { name: /^Boodschappenlijst/ }).click();
   const closeAssistant = page.getByRole("button", { name: "Assistent sluiten" });
   if (await closeAssistant.isVisible()) await closeAssistant.click();
   await page.getByRole("button", { name: "Jumbo-product kiezen voor Snoeptomaten", exact: true }).click();
@@ -43,7 +44,8 @@ test("choose, remember, send and clear a real Jumbo product for a shopping ingre
   await expect(dialog).toHaveCount(0);
   await expect(page.locator(".selected-jumbo-product").filter({ hasText: product.title })).toBeVisible();
   await page.reload();
-  await page.getByRole("button", { name: "Boodschappenlijst" }).first().click();
+  await page.getByRole("button", { name: "Bestelling", exact: true }).first().click();
+  await page.getByRole("button", { name: /^Boodschappenlijst/ }).click();
   await expect(page.locator(".selected-jumbo-product").filter({ hasText: product.title })).toBeVisible();
   await page.getByRole("button", { name: "Naar Jumbo-mandje sturen" }).click();
   await expect(page.getByRole("list", { name: "Producten in je Jumbo-winkelmandje" })).toContainText(product.title);

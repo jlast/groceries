@@ -20,7 +20,8 @@ test("basket send shows the refreshed online basket and reports a refused send",
     ] } } });
   });
   await page.goto("/");
-  await page.getByRole("button", { name: "Boodschappenlijst" }).first().click();
+  await page.getByRole("button", { name: "Bestelling", exact: true }).first().click();
+  await page.getByRole("button", { name: /^Boodschappenlijst/ }).click();
   const send = page.getByRole("button", { name: "Naar Jumbo-mandje sturen" });
   await send.click();
   const basket = page.getByRole("list", { name: "Producten in je Jumbo-winkelmandje" });

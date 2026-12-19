@@ -9,12 +9,15 @@ test("household can join, plan meals, edit recipes, manage shopping and use the 
   await page.getByLabel("Wachtwoord", { exact: true }).fill("a-good-long-test-password");
   await page.getByLabel("Uitnodigingscode").fill("e2e-household-invite");
   await page.getByRole("button", { name: "Aansluiten bij huishouden", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Hier begint een fijne week." })).toBeVisible();
-  await page.getByRole("button", { name: "Maaltijd plannen", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Vandaag", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Maaltijd toevoegen", exact: true }).click();
   await page.getByLabel("Uit je receptenboek").selectOption("lemon-pasta");
   await page.getByRole("button", { name: "Aan onze week toevoegen" }).click();
+  await page.getByRole("button", { name: "Bestelling", exact: true }).first().click();
+  await page.getByText("Weekrooster", { exact: true }).click();
   await expect(page.getByRole("button", { name: /Avondeten: Pasta met citroen en spinazie/ })).toBeVisible();
-  await page.getByRole("button", { name: "Boodschappenlijst" }).first().click();
+  await page.getByRole("button", { name: "Bestelling", exact: true }).first().click();
+  await page.getByRole("button", { name: /^Boodschappenlijst/ }).click();
   await expect(page.getByText("Pasta", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Product toevoegen", exact: true }).click();
   await page.getByLabel("Product", { exact: true }).fill("Coffee");
@@ -28,7 +31,7 @@ test("household can join, plan meals, edit recipes, manage shopping and use the 
   await page.getByLabel("Eenheid", { exact: true }).selectOption("g");
   await page.getByRole("button", { name: "Aan voorraad toevoegen", exact: true }).click();
   await expect(page.getByRole("button", { name: "Pasta afvinken", exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "Receptenboek", exact: true }).first().click();
+  await page.getByRole("button", { name: "Recepten", exact: true }).first().click();
   await page.getByRole("button", { name: "Nieuw recept", exact: true }).click();
   await page.getByLabel("Naam van het recept").fill("Test tomato toast with roasted tomatoes, creamy cheese, fresh herbs and crispy buttered sourdough");
   await page.getByLabel("Ingrediënt 1", { exact: true }).fill("tomatoes");
@@ -54,10 +57,11 @@ test("household can join, plan meals, edit recipes, manage shopping and use the 
   expect(desktopPosition.pageScroll).toBe(scrolledPosition);
   await desktopDialog.getByRole("button", { name: "Venster sluiten" }).click();
   await page.reload();
-  await page.getByRole("button", { name: "Huishouden", exact: true }).first().click();
+  await page.getByRole("button", { name: "Instellingen", exact: true }).first().click();
   await page.getByLabel("Naam van het huishouden").fill("The test table");
   await page.getByRole("button", { name: "Instellingen opslaan", exact: true }).click();
-  await expect(page.getByText("The test table", { exact: true })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Opgeslagen" })).toBeVisible();
+  await expect(page.getByLabel("Naam van het huishouden")).toHaveValue("The test table");
   // Simulate another member changing shared data while the settings form is open.
   const concurrentState = await (await page.request.get("/api/state")).json();
   const concurrentEdit = await page.request.post("/api/state", { headers: { Origin: "http://127.0.0.1:3100" }, data: { revision: concurrentState.revision, action: { type: "manualItem", item: { name: "Tea", amount: 1, unit: "pcs" } } } });
@@ -72,14 +76,15 @@ test("household can join, plan meals, edit recipes, manage shopping and use the 
   expect(forbidden.status()).toBe(400);
   const noOrigin = await page.request.post("/api/state", { data: { revision: state.revision, action: { type: "deleteRecipe", id: "lemon-pasta" } } });
   expect(noOrigin.status()).toBe(400);
-  await page.getByRole("button", { name: "Onze week", exact: true }).first().click();
+  await page.getByRole("button", { name: "Bestelling", exact: true }).first().click();
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: "test-results/desktop.png", fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole("navigation").last().getByRole("button", { name: "Onze week", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Hier begint een fijne week." })).toBeVisible();
+  await page.getByRole("navigation").last().getByRole("button", { name: "Bestelling", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Bestelling", exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: "test-results/mobile.png", fullPage: true });
+  await page.getByText("Weekrooster", { exact: true }).click();
   const plannedMeal = page.getByRole("button", { name: /Avondeten: Pasta met citroen en spinazie/ });
   await plannedMeal.click();
   const mealDialog = page.getByRole("dialog");
@@ -95,7 +100,7 @@ test("household can join, plan meals, edit recipes, manage shopping and use the 
   }
   await mealDialog.getByRole("button", { name: "Venster sluiten" }).click();
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole("navigation").last().getByRole("button", { name: "Receptenboek", exact: true }).click();
+  await page.getByRole("navigation").last().getByRole("button", { name: "Recepten", exact: true }).click();
   const recipeTitle = page.getByRole("button", { name: "Test tomato toast with roasted tomatoes, creamy cheese, fresh herbs and crispy buttered sourdough", exact: true });
   await recipeTitle.evaluate(element => element.scrollIntoView({ block: "center" }));
   expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
@@ -109,7 +114,7 @@ test("household can join, plan meals, edit recipes, manage shopping and use the 
   await expect(recipeDialog.getByRole("textbox", { name: "Bereiding", exact: true })).toHaveValue("1. Slice tomatoes and serve on toast.");
   await expect(recipeDialog.getByLabel("Ingrediënt 1", { exact: true })).toHaveValue("Tomatoes");
   await recipeDialog.getByRole("button", { name: "Venster sluiten" }).click();
-  await page.getByRole("navigation").last().getByRole("button", { name: "Assistent", exact: true }).click();
+  await page.getByRole("button", { name: "Assistent", exact: true }).click();
   await expect(page.getByLabel("Bericht aan je keukenassistent")).toBeVisible();
   await expect(page.getByRole("button", { name: "Bericht versturen", exact: true })).toBeDisabled();
   expect(errors).toEqual([]);

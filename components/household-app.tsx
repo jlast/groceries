@@ -2,12 +2,14 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { HouseholdInvite } from "./household-invite";
-import { ArrowDown, ArrowRight, BookOpen, CalendarDays, Check, CheckCheck, ChevronLeft, ChevronRight, CircleHelp, Clock3, CookingPot, ExternalLink, Leaf, LoaderCircle, LogOut, MessageCircle, Plus, Search, Send, Settings2, ShoppingBasket, Sparkles, Sprout, Trash2, Users, X } from "lucide-react";
+import { DayView, type CookingMeal } from "./day-view";
+import { CookingView } from "./cooking-view";
+import { ArrowDown, ArrowRight, BookOpen, CalendarDays, Check, CheckCheck, ChevronLeft, ChevronRight, CircleHelp, Clock3, ExternalLink, Leaf, LoaderCircle, LogOut, MessageCircle, Plus, Search, Send, ShoppingBasket, Sparkles, Trash2, Users, X } from "lucide-react";
 import type { State } from "@/lib/db";
 import type { Action } from "@/lib/actions";
 import type { Ingredient, Meal, Recipe } from "@/lib/schema";
 import { ingredientKey, plusDays, shoppingForWeek } from "@/lib/planning";
-import { deliveryWeekStart, localDateTime } from "@/lib/delivery";
+import { deliveryWeekStart, localDateTime, weekday } from "@/lib/delivery";
 import type { MenuRun } from "@/lib/menu-schema";
 import { MenuPlanningPanel } from "./menu-planning-panel";
 import { NotificationSettings } from "./notification-settings";
@@ -20,7 +22,7 @@ import { JumboBasket } from "./jumbo-basket";
 import { jumboShoppingListSchema, type JumboShoppingList } from "@/lib/jumbo-sync";
 import { JumboProductPicker } from "./jumbo-product-picker";
 
-type Tab = "week" | "recipes" | "shopping" | "household";
+type Tab = "today" | "week" | "recipes" | "shopping" | "household";
 type AppState = State & { revision: number; member: { id: string; name: string }; members: { id: string; name: string }[]; messages: { id: number; role: string; content: string }[]; aiConfigured: boolean; aiModel: string; usage: { input: number; output: number }; aiLimits: { input: number; output: number }; menuRuns?: MenuRun[]; recipeImages?: Record<string, RecipeImage>; imageUsage?: { count: number; limit: number } };
 type JumboStatus = { connected: boolean; configured: boolean; tools: string[] };
 type JumboOperation = { operation: "basket" | "list" } | { operation: "search"; query: string } | { operation: "syncBasket"; week: string; revision: number };
@@ -39,10 +41,12 @@ async function request(path: string, body?: unknown) {
 }
 
 export default function HouseholdApp() {
-  const [data, setData] = useState<AppState | null>(null), [tab, setTab] = useState<Tab>("week"), [selectedWeek, setWeek] = useState<string | null>(null);
+  const [data, setData] = useState<AppState | null>(null), [tab, setTab] = useState<Tab>("today"), [selectedWeek, setWeek] = useState<string | null>(null);
   const week = selectedWeek ?? deliveryWeekStart(new Date(), data?.settings.deliveryDay ?? 1, data?.settings.timezone ?? "Europe/Amsterdam");
   const [dialog, setDialog] = useState<Dialog>(null), [error, setError] = useState(""), [notice, setNotice] = useState(""), [busy, setBusy] = useState(false);
-  const [chatOpen, setChatOpen] = useState(true), [chatText, setChatText] = useState(""), [chatBusy, setChatBusy] = useState(false), [chatError, setChatError] = useState("");
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const [cooking, setCooking] = useState<{ meal: CookingMeal; step: number } | null>(null);
+  const [chatOpen, setChatOpen] = useState(false), [chatText, setChatText] = useState(""), [chatBusy, setChatBusy] = useState(false), [chatError, setChatError] = useState("");
   const [recipeSearch, setRecipeSearch] = useState(""), [recipeFilter, setRecipeFilter] = useState("all");
   const [jumbo, setJumbo] = useState<JumboStatus | null>(null), [jumboError, setJumboError] = useState(""), [jumboBusy, setJumboBusy] = useState(false), [jumboResult, setJumboResult] = useState<unknown>(null), [productQuery, setProductQuery] = useState("");
   const [basket, setBasket] = useState<JumboBasketData | null>(null), [jumboOperationType, setJumboOperationType] = useState<JumboOperation["operation"] | null>(null);
@@ -56,17 +60,16 @@ export default function HouseholdApp() {
   const chatMessages = useRef<HTMLDivElement>(null);
   const [imagePending, setImagePending] = useState<Record<string, boolean>>({});
   const basketRef = useRef<HTMLDivElement>(null);
-  const chatEnd = useRef<HTMLDivElement>(null);
   const dialogRevision = useRef<number | undefined>(undefined);
   const refresh = useCallback(async () => { const next = await request("/api/state"); setData(next); return next as AppState; }, []);
   useEffect(() => { refresh().catch(e => setError(e.message)); }, [refresh]);
-  useEffect(() => { setChatOpen(window.matchMedia("(min-width: 1051px)").matches); }, []);
   useEffect(() => { dialogRevision.current = dialog ? data?.revision : undefined; }, [dialog]);
   useEffect(() => {
     const params = new URLSearchParams(location.search), targetWeek = params.get("week");
     setWeek(targetWeek && /^\d{4}-\d{2}-\d{2}$/.test(targetWeek) && !Number.isNaN(Date.parse(targetWeek)) ? targetWeek : null); setMenuError("");
   }, [data?.settings.deliveryDay, data?.settings.timezone]);
-  useEffect(() => { const target = new URLSearchParams(location.search).get("tab"); if (target === "week" || target === "shopping" || target === "household") setTab(target); }, []);
+  useEffect(() => { const target = new URLSearchParams(location.search).get("tab"); if (target === "order") setTab("week");
+    else if (target === "week" || target === "shopping" || target === "household" || target === "recipes") setTab(target); }, []);
   useEffect(() => {
     const timer = setInterval(() => { if (document.visibilityState === "visible" && tab !== "household" && !dialog && !productItem && !busy && !chatBusy && !menuBusy && !jumboBusy && !productSend) refresh().catch(() => {}); }, 30000);
     return () => clearInterval(timer);
@@ -173,6 +176,18 @@ export default function HouseholdApp() {
     finally { setImagePending(current => ({ ...current, [recipeId]: false })); }
   }
 
+  function navigate(next: Tab) {
+    setTab(next);
+    setError("");
+    setChatOpen(false);
+    setCooking(null);
+    window.scrollTo(0, 0);
+  }
+  function openAssistant(prompt?: string) {
+    if (prompt) setChatText(prompt);
+    setChatOpen(true);
+  }
+
   if (!data) return <main className="loading-screen"><span className="brand"><Leaf />weektable.</span>{error ? <><p className="error">{error}</p><button className="button" onClick={() => refresh().catch(e => setError(e.message))}>Opnieuw proberen</button></> : <LoaderCircle className="spin" />}</main>;
   const days = Array.from({ length: 7 }, (_, i) => plusDays(week, i));
   const today = localDateTime(new Date(), data.settings.timezone).date;
@@ -201,20 +216,47 @@ export default function HouseholdApp() {
   const completed = shopping.filter(i => i.completed).length;
   const filteredRecipes = data.recipes.filter(r => (recipeFilter === "all" || r.meal === recipeFilter) && `${r.title} ${r.tags.join(" ")}`.toLowerCase().includes(recipeSearch.toLowerCase()));
   const currentWeek = week === deliveryWeekStart(new Date(), data.settings.deliveryDay, data.settings.timezone);
-  const nav = [{ id: "week" as const, label: "Onze week", icon: CalendarDays }, { id: "recipes" as const, label: "Receptenboek", icon: BookOpen }, { id: "shopping" as const, label: "Boodschappenlijst", icon: ShoppingBasket }, { id: "household" as const, label: "Huishouden", icon: Settings2 }];
-  const titles = { week: "Hier begint een fijne week.", recipes: "Wat je graag op tafel zet.", shopping: "Een handig lijstje. Een fijnere week.", household: "Helemaal op jouw huishouden afgestemd." };
-  return <div className={`app-shell ${chatOpen ? "with-chat" : ""}`}>
-    <aside className="sidebar"><a href="/" className="brand"><span className="brand-icon"><Leaf size={21} /></span>weektable<span className="brand-dot">.</span></a><div className="household-label"><span className="avatar-stack">{data.members.slice(0, 3).map((m, i) => <span key={m.id} style={{ zIndex: 3 - i }}>{m.name[0].toUpperCase()}</span>)}</span><div><strong>{data.settings.name}</strong><small>{data.members.length} aan tafel</small></div></div><div className="nav-caption">ELKE DAG GOED GEREGELD</div><nav>{nav.map(item => <button key={item.id} className={tab === item.id ? "active" : ""} onClick={() => { setTab(item.id); setError(""); }}><item.icon size={19} /><span>{item.label}</span>{item.id === "shopping" && shopping.length > 0 && <span className="nav-count">{shopping.length - completed}</span>}</button>)}</nav><div className="sidebar-note"><Sprout size={24} /><p>Een beetje minder plannen.<br /><strong>Een beetje meer genieten.</strong></p><span>Week voor week.</span></div><div className="sidebar-bottom"><span className={`connection-dot ${jumbo?.connected ? "online" : ""}`} /><span>{jumbo?.connected ? "Jumbo MCP verbonden" : "Jumbo niet verbonden"}</span><button aria-label="Verbindingsinstellingen openen" className="icon-button" onClick={() => setTab("shopping")}><ChevronRight size={14} /></button></div><div className="member-bar"><span className="member-avatar">{data.member.name[0].toUpperCase()}</span><div><strong>{data.member.name}</strong><small>Lid van het huishouden</small></div><button aria-label="Uitloggen" className="icon-button" onClick={async () => { try { await request("/api/auth", { mode: "logout" }); location.reload(); } catch (e) { setError((e as Error).message); } }}><LogOut size={17} /></button></div></aside>
-    <div className="main-shell"><header className="topbar"><div><span className="breadcrumb">Ons huishouden</span><ChevronRight size={13} /><strong>{nav.find(n => n.id === tab)?.label}</strong></div><div><span className="shared-label"><Users size={15} />Gedeeld met je huishouden</span><button className={`button small ${chatOpen ? "chat-active" : ""}`} onClick={() => setChatOpen(!chatOpen)}><Sparkles size={16} /><span>Keukenassistent</span></button></div></header>
-    <main className="main-content"><div className="page-heading"><div><span className="eyebrow">{tab === "week" ? "MINDER NADENKEN. MEER LEKKER ETEN." : tab === "recipes" ? "JE PERSOONLIJKE VERZAMELING" : tab === "shopping" ? "VAN WEEKPLAN NAAR VOORRAADKAST" : "ZO WERKT JOUW HUISHOUDEN"}</span><h1>{titles[tab]}</h1><p>{tab === "week" ? "Maaltijden, boodschappen en iedereen aan tafel. Alles komt samen." : tab === "recipes" ? "Vertrouwde favorieten en nieuwe ideeën, klaar wanneer jij dat bent." : tab === "shopping" ? "Alle ingrediënten voor je maaltijden, plus wat je verder nodig hebt." : "Stel je voorkeuren één keer in. Geniet er elke week van."}</p></div>{tab === "recipes" && <button className="button primary" onClick={() => setDialog({ kind: "recipe" })}><Plus size={17} />Nieuw recept</button>}</div>
+  const inOrder = tab === "week" || tab === "shopping";
+  const nav = [
+    { id: "today" as const, label: "Vandaag", icon: CalendarDays },
+    { id: "week" as const, label: "Bestelling", icon: ShoppingBasket },
+    { id: "recipes" as const, label: "Recepten", icon: BookOpen },
+  ];
+  const titles = { today: selectedDay && selectedDay !== today ? dayLabels[weekday(selectedDay)] : "Vandaag", week: "Bestelling", shopping: "Bestelling", recipes: "Recepten", household: "Instellingen" };
+  const navActive = (id: typeof nav[number]["id"]) => id === "week" ? inOrder : id === tab;
+  const navigation = nav.map(item => <button key={item.id} className={navActive(item.id) ? "active" : ""} aria-current={navActive(item.id) ? "page" : undefined} onClick={() => {
+    if (item.id === "today") setSelectedDay(null);
+    navigate(item.id);
+  }}><item.icon size={20} /><span>{item.label}</span></button>);
+  return <div className="app-shell">
+    <aside className="sidebar">
+      <a href="/" className="brand"><span className="brand-icon"><Leaf size={21} /></span>weektable<span className="brand-dot">.</span></a>
+      <nav aria-label="Hoofdnavigatie">{navigation}</nav>
+    </aside>
+    <div className="main-shell"><header className="topbar app-topbar">
+      <a href="/" className="topbar-brand" aria-label="Weektable start"><Leaf size={18} />Weektable</a>
+      <div>
+        <button className="button small" onClick={() => openAssistant()} aria-label="Assistent"><MessageCircle size={18} /><span>Assistent</span></button>
+        <button className="icon-button profile-button" aria-label="Instellingen" title="Instellingen" onClick={() => navigate("household")}>{data.member.name[0].toUpperCase()}</button>
+      </div>
+    </header>
+    <main className="main-content"><div className="page-heading app-page-heading"><h1>{titles[tab]}</h1>{tab === "recipes" && <button className="button primary" onClick={() => setDialog({ kind: "recipe" })}><Plus size={17} />Nieuw recept</button>}</div>
       {error && <div className="alert error" role="alert">{error}<button className="icon-button" aria-label="Melding sluiten" onClick={() => setError("")}><X size={16} /></button></div>}
       {notice && <div className="toast" role="status"><CheckCheck size={18} />{notice}</div>}
+      {tab === "today" && <DayView date={selectedDay ?? today} today={today} meals={data.meals} recipes={data.recipes} images={data.recipeImages}
+        onDate={setSelectedDay} onAdd={() => setDialog({ kind: "meal", date: selectedDay ?? today, slot: "dinner" })}
+        onEdit={meal => setDialog({ kind: "meal", date: meal.date, slot: meal.slot, meal })}
+        onCook={meal => setCooking({ meal, step: 0 })}
+        onPlan={() => { const date = selectedDay ?? today; setWeek(plusDays(date, -((weekday(date) - data.settings.deliveryDay + 7) % 7))); navigate("week"); }} />}
       {(tab === "week" || tab === "shopping") && <div className="week-toolbar"><div className="week-control"><button className="icon-button" aria-label="Vorige week" disabled={jumboBusy || !!productSend} onClick={() => setWeek(plusDays(week, -7))}><ChevronLeft size={18} /></button><strong>{dateLabel(week, { day: "numeric", month: "short" })} – {dateLabel(days[6], { day: "numeric", month: "short" })}</strong><button className="icon-button" aria-label="Volgende week" disabled={jumboBusy || !!productSend} onClick={() => setWeek(plusDays(week, 7))}><ChevronRight size={18} /></button>{currentWeek ? <span className="pill muted">Deze bezorgweek</span> : <button className="text-button inline" disabled={jumboBusy || !!productSend} onClick={() => setWeek(null)}>Deze bezorgweek</button>}</div><span className="timezone-label">{data.settings.timezone}</span></div>}
+      {inOrder && <div role="group" aria-label="Bestelling voorbereiden" className="order-switch">
+        <button className={tab === "week" ? "selected" : ""} aria-pressed={tab === "week"} onClick={() => navigate("week")}>Weekmenu</button>
+        <button className={tab === "shopping" ? "selected" : ""} aria-pressed={tab === "shopping"} onClick={() => navigate("shopping")}>Boodschappenlijst <span>{shopping.length - completed}</span></button>
+      </div>}
       {tab === "week" && <>
-        <section className="week-hero"><div className="hero-copy"><span className="hero-kicker"><span />RUIMTE VOOR EEN FIJNE WEEK</span><h2>Een plan voor de week.<br /><em>Tijd voor al het andere.</em></h2><p>Begin met een favoriet recept, of vraag je keuken-<br className="desktop-break" />assistent om mee te denken.</p><button className="button primary" onClick={() => setDialog({ kind: "meal", date: week, slot: "dinner" })}><Plus size={17} />Maaltijd plannen<ArrowRight size={16} /></button></div><div className="table-art" aria-hidden="true"><div className="art-napkin" /><div className="art-fork">╎</div><div className="art-plate"><div className="art-food"><span>🌿</span><span>🍋</span><span>🥬</span><span>🍅</span><span>🥑</span></div></div><div className="art-note">een beetje<br /><em>meer samen</em><span>♡</span></div></div></section>
-        <div className="stats-row"><div><span className="stat-icon sage"><CookingPot size={20} /></span><div><strong>{weekMeals.length}<small> / 28</small></strong><span>Maaltijden gepland</span></div></div><div><span className="stat-icon sand"><ShoppingBasket size={20} /></span><div><strong>{shopping.length - completed}<small> producten</small></strong><span>Op je boodschappenlijst</span></div></div><div><span className="stat-icon peach"><Users size={20} /></span><div><strong>{data.settings.people}<small> porties</small></strong><span>Elke dag samen aan tafel</span></div></div></div>
         <MenuPlanningPanel data={data} week={week} run={data.menuRuns?.find(run => run.week === week)} busy={busy || chatBusy || (menuBusy && menuRequestWeek !== week)} generating={menuBusy && menuRequestWeek === week} error={menuRequestWeek === week ? menuError : ""} generate={() => void generateMenu()} accept={id => change({ type: "acceptMenuProposal", id })} dismiss={id => change({ type: "dismissMenuProposal", id })} />
-        <section className="planner-section"><div className="section-heading"><div><h2>Wat eten we deze bezorgweek?</h2><p>Een flexibel plan voor elke dag. Pas aan wat je wilt, wanneer je wilt.</p></div><button className="button small" onClick={() => setDialog({ kind: "meal", date: week, slot: "dinner" })}><Plus size={15} />Maaltijd toevoegen</button></div><div className="planner-scroll"><div className="planner-grid"><div className="planner-corner" />{days.map(date => <div className={`day-heading ${date === today ? "today" : ""}`} key={date}><span>{dateLabel(date, { weekday: "short" })}</span><strong>{dateLabel(date, { day: "numeric" })}</strong></div>)}{prepByDate.size > 0 && <div className="planner-row">
+        {data.aiConfigured && <button className="text-button inline order-assistant" onClick={() => openAssistant(`Help me het weekmenu van ${week} aan te passen. `)}><Sparkles size={16} />Pas dit weekmenu aan</button>}
+        <section className="planner-section"><details className="planner-details"><summary>Weekrooster</summary><div className="section-heading"><button className="button small" onClick={() => setDialog({ kind: "meal", date: week, slot: "dinner" })}><Plus size={15} />Maaltijd toevoegen</button></div><div className="planner-scroll"><div className="planner-grid"><div className="planner-corner" />{days.map(date => <div className={`day-heading ${date === today ? "today" : ""}`} key={date}><span>{dateLabel(date, { weekday: "short" })}</span><strong>{dateLabel(date, { day: "numeric" })}</strong></div>)}{prepByDate.size > 0 && <div className="planner-row">
           <div className="slot-label prep-label">Voorbereiden</div>
           {days.map(date => {
             const batches = prepByDate.get(date);
@@ -225,8 +267,8 @@ export default function HouseholdApp() {
               </button>)}
             </section> : <div key={date} aria-hidden="true" />;
           })}
-        </div>}{slots.map(slot => <div className="planner-row" key={slot}><div className="slot-label"><span>{slotIcons[slot]}</span>{mealLabels[slot]}</div>{days.map(date => { const meal = weekMeals.find(m => m.date === date && m.slot === slot); const recipe = data.recipes.find(r => r.id === meal?.recipeId); const imageId = recipe && data.recipeImages?.[recipe.id]?.image_id; return <button key={date} className={`meal-cell ${recipe ? `filled ${slot}` : ""}`} onClick={() => setDialog({ kind: "meal", date, slot, meal })} aria-label={`${date} ${mealLabels[slot]}${recipe ? `: ${recipe.title}` : ": maaltijd toevoegen"}`}>{recipe ? <>{imageId ? <img className="meal-photo" src={`/api/recipe-images/${encodeURIComponent(imageId)}`} alt="" loading="lazy" decoding="async" /> : <span className="meal-emoji">{foodIcons[slot]}</span>}<strong>{recipe.title}</strong><small>{meal?.servings} porties · {recipe.minutes} min</small>{meal?.prepDate && <small>Opwarmen · maak {dateLabel(meal.prepDate, { weekday: "long" })}</small>}</> : <Plus size={16} />}</button>; })}</div>)}</div></div><p className="planner-footnote"><Leaf size={14} />Het hoeft niet perfect. Een paar lekkere maaltijden is al een mooi begin.</p></section>
-        <section className="panel next-step"><div className="little-icon"><ShoppingBasket size={21} /></div><div><h3>Je maaltijden worden je boodschappenlijst.</h3><p>Ingrediënten worden automatisch samengevoegd, rekening houdend met je voorraad.</p></div><button className="text-button inline" onClick={() => setTab("shopping")}>Bekijk de lijst<ArrowRight size={16} /></button></section>
+        </div>}{slots.map(slot => <div className="planner-row" key={slot}><div className="slot-label"><span>{slotIcons[slot]}</span>{mealLabels[slot]}</div>{days.map(date => { const meal = weekMeals.find(m => m.date === date && m.slot === slot); const recipe = data.recipes.find(r => r.id === meal?.recipeId); const imageId = recipe && data.recipeImages?.[recipe.id]?.image_id; return <button key={date} className={`meal-cell ${recipe ? `filled ${slot}` : ""}`} onClick={() => setDialog({ kind: "meal", date, slot, meal })} aria-label={`${date} ${mealLabels[slot]}${recipe ? `: ${recipe.title}` : ": maaltijd toevoegen"}`}>{recipe ? <>{imageId ? <img className="meal-photo" src={`/api/recipe-images/${encodeURIComponent(imageId)}`} alt="" loading="lazy" decoding="async" /> : <span className="meal-emoji">{foodIcons[slot]}</span>}<strong>{recipe.title}</strong><small>{meal?.servings} porties · {recipe.minutes} min</small>{meal?.prepDate && <small>Opwarmen · maak {dateLabel(meal.prepDate, { weekday: "long" })}</small>}</> : <Plus size={16} />}</button>; })}</div>)}</div></div></details></section>
+        <button className="button primary order-next" onClick={() => navigate("shopping")}>Naar boodschappen<ArrowRight size={17} /></button>
       </>}
       {tab === "recipes" && <>
         <div className="collection-toolbar"><div className="filter-tabs">{["all" as const, ...slots].map(slot => <button key={slot} className={recipeFilter === slot ? "selected" : ""} onClick={() => setRecipeFilter(slot)}>{slot === "all" ? "Alle recepten" : mealLabels[slot]}</button>)}</div><label className="search-field"><Search size={16} /><input aria-label="Recepten zoeken" placeholder="Zoek recepten…" value={recipeSearch} onChange={e => setRecipeSearch(e.target.value)} /></label></div>
@@ -237,11 +279,10 @@ export default function HouseholdApp() {
             <button type="button" className="text-button inline recipe-image-button" aria-label={`AI-afbeelding maken voor ${recipe.title}`} disabled={!data.aiConfigured || imagePending[recipe.id] || data.recipeImages?.[recipe.id]?.status === "running"} onClick={() => void makeRecipeImage(recipe.id, !!data.recipeImages?.[recipe.id]?.image_id)}>{imagePending[recipe.id] || data.recipeImages?.[recipe.id]?.status === "running" ? <><LoaderCircle size={14} className="spin" />Afbeelding maken…</> : <><Sparkles size={14} />{data.recipeImages?.[recipe.id]?.image_id ? "Nieuwe AI-afbeelding" : "Maak AI-afbeelding"}</>}</button>
             {data.recipeImages?.[recipe.id]?.error && <p className="error recipe-image-error" role="alert">{data.recipeImages[recipe.id].error}</p>}
           </div></article>)}<button className="new-recipe-card" onClick={() => setDialog({ kind: "recipe" })}><span><Plus size={25} /></span><strong>Een nieuwe favoriet?</strong><small>Voeg je eigen recept toe</small></button></div>
-        <section className="panel assistant-tip"><Sparkles size={23} /><div><h3>Een receptidee, een beetje hulp.</h3><p>Vraag bijvoorbeeld: ‘Maak een snel recept voor linzensoep voor vier personen.’</p></div><button className="button small" onClick={() => { setChatOpen(true); setChatText("Maak een snel recept voor linzensoep voor vier personen."); }}>Vraag de assistent<ArrowRight size={15} /></button></section>
       </>}
       {tab === "shopping" && <div className="shopping-layout"><div>
         <section className="panel shopping-panel"><div className="section-heading"><div><h2>Ingrediënten voor deze week <span className="pill muted">{shopping.length}</span></h2><p>{completed ? `${completed} afgevinkt · ` : ""}Berekend op basis van maaltijden, voorraad en vaste weekboodschappen.</p></div><button className="button small" onClick={() => setDialog({ kind: "item", pantry: false })}><Plus size={15} />Product toevoegen</button></div>
-          {shopping.length === 0 ? <div className="empty-state"><ShoppingBasket size={32} /><h3>Een frisse start voor je lijst.</h3><p>Plan een maaltijd of voeg vaste boodschappen toe.<br />Wij verzamelen hier de ingrediënten.</p><button className="button small" onClick={() => setTab("week")}>Plan iets lekkers<ArrowRight size={15} /></button></div> : <div className="shopping-items">{shopping.map(item => <div className={`shopping-item ${item.completed ? "completed" : ""}`} key={item.id}>
+          {shopping.length === 0 ? <div className="empty-state"><ShoppingBasket size={32} /><h3>Je boodschappenlijst is leeg.</h3><p>Plan een maaltijd of voeg een product toe.</p><button className="button small" onClick={() => navigate("week")}>Plan maaltijden<ArrowRight size={15} /></button></div> : <div className="shopping-items">{shopping.map(item => <div className={`shopping-item ${item.completed ? "completed" : ""}`} key={item.id}>
             <button className="check-button" aria-label={`${item.name} ${item.completed ? "weer op de lijst zetten" : "afvinken"}`} disabled={busy} onClick={() => change({ type: "checkItem", id: item.id, week, completed: !item.completed })}>{item.completed && <Check size={14} />}</button><div><strong>{item.name}</strong><small>{item.sources.join(" · ")}</small>{data.jumboProducts?.[ingredientKey(item)] && <small className="selected-jumbo-product"><ShoppingBasket size={12} />{data.jumboProducts[ingredientKey(item)].title}</small>}<button type="button" className="text-button item-product-button" aria-label={`Jumbo-product kiezen voor ${item.name}`} disabled={!jumbo?.connected || busy || jumboBusy} onClick={() => setProductItem(item)}>{data.jumboProducts?.[ingredientKey(item)] ? "Ander Jumbo-product kiezen" : "Jumbo-product kiezen"}</button></div><span className="quantity">{numberLabel(item.amount)} {unitLabels[item.unit]}</span>{item.manual && <button className="icon-button" aria-label={`${item.name} verwijderen`} disabled={busy} onClick={() => change({ type: "deleteItem", id: item.id })}><X size={14} /></button>}</div>)}</div>}
           <div className="list-footer"><span><Users size={14} />Gedeelde lijst · Bijgewerkt voor je hele huishouden</span><button className="text-button inline" disabled={busy} onClick={() => { change({ type: "prepare", week }); }}>Lijst bijwerken<ArrowDown size={14} /></button></div>
         </section>
@@ -263,32 +304,36 @@ export default function HouseholdApp() {
         <SettingsForm settings={data.settings} revision={data.revision} busy={busy} save={save} />
         <NotificationSettings name={data.member.name} />
         <section className="panel members-panel">
-          <div className="section-heading"><div><h2>Iedereen aan tafel</h2><p>Alle leden kunnen plannen aanpassen en toekomstige bestellingen goedkeuren.</p></div><Users size={21} /></div>
+          <div className="section-heading"><div><h2>Iedereen aan tafel</h2><p>Leden van je Weektable-huishouden.</p></div><Users size={21} /></div>
           <div className="members-list">{data.members.map(member => <div key={member.id}><span className="member-avatar">{member.name[0].toUpperCase()}</span><strong>{member.name}</strong><span className="pill muted">{member.id === data.member.id ? "Jij" : "Lid"}</span></div>)}</div>
           <HouseholdInvite />
         </section>
         <section className="panel usage-panel">
-          <h2>Een beetje AI, bewust gebruikt.</h2>
+          <h2>AI-gebruik</h2>
           <p>{data.aiConfigured ? `Chat is ingesteld met ${data.aiModel}.` : "Chat is nog niet ingesteld. Voeg OPENAI_API_KEY toe om deze in te schakelen."} Handmatige functies gebruiken geen AI.</p>
           <div className="usage-bars"><label>Invoertokens deze maand <strong>{numberLabel(data.usage.input)} / {numberLabel(data.aiLimits.input)}</strong><progress value={data.usage.input} max={data.aiLimits.input} /></label><label>Uitvoertokens deze maand <strong>{numberLabel(data.usage.output)} / {numberLabel(data.aiLimits.output)}</strong><progress value={data.usage.output} max={data.aiLimits.output} /></label></div>
           <p className="form-note">Verbruik wordt per kalendermaand in UTC bijgehouden. Tokenlimieten worden op de server ingesteld; kosten hangen af van je aanbieder. Bij onzekere API-fouten blijft uit voorzorg een reservering staan.</p>
           <p className="form-note">Receptafbeeldingen deze maand: {data.imageUsage?.count ?? 0} / {data.imageUsage?.limit ?? 50}. Afbeeldingen worden opgeslagen en apart van chatgebruik geteld.</p>
         </section>
       </>}
-      <footer className="page-footer"><span><Leaf size={13} />Een fijne week, maaltijd voor maaltijd.</span><span>Voor jouw dagelijkse leven.</span></footer>
+      {tab === "household" && <button className="button" onClick={async () => { try { await request("/api/auth", { mode: "logout" }); location.reload(); } catch (failure) { setError((failure as Error).message); } }}><LogOut size={17} />Uitloggen</button>}
     </main></div>
-    {chatOpen && <aside className="chat-panel">
-      <header><span className="assistant-mark"><Sparkles size={19} /></span><div><strong>Je keukenassistent</strong><small>Een beetje hulp, wanneer je wilt.</small></div><button className="icon-button" aria-label="Assistent sluiten" onClick={() => setChatOpen(false)}><X size={18} /></button></header>
-      <div className="chat-messages" ref={chatMessages}><div className="assistant-welcome"><span className="little-icon"><Sprout size={27} /></span><h2>Lekker eten.<br /><em>Minder uitzoekwerk.</em></h2><p>Ik help je met recepten, je weekmenu<br />en de extra’s op je lijst.</p></div>
-        {!data.messages.length && <><div className="chat-bubble assistant">Hoi {data.member.name.split(" ")[0]} 👋<br />Waarmee kan ik je week wat makkelijker maken?</div><div className="chat-suggestions">{["Bekijk mijn opgeslagen Jumbo-lijstjes", "Bedenk een snelle vegetarische maaltijd voor twee", "Wat kan ik koken met mijn voorraad?"].map(text => <button key={text} onClick={() => setChatText(text)}>{text}<ArrowRight size={13} /></button>)}</div></>}
-        {data.messages.map(message => <div className={`chat-message ${message.role}`} key={message.id}><span className="message-author">{message.role === "assistant" ? "WEEKTABLE" : "JIJ"}</span><div className={`chat-bubble ${message.role}`}>{message.content}</div></div>)}{chatBusy && <div className="chat-bubble assistant thinking"><LoaderCircle size={15} className="spin" />Even meedenken…</div>}{chatError && <div className="chat-error" role="alert">{chatError}</div>}<div ref={chatEnd} />
-      </div><div className="chat-composer">{!data.aiConfigured && <div className="chat-config-note"><span className="connection-dot" />Voeg een API-sleutel toe om te chatten.<button onClick={() => setTab("household")}>Meer info</button></div>}
-        <form onSubmit={e => { e.preventDefault(); sendChat(); }}><textarea aria-label="Bericht aan je keukenassistent" placeholder="Wat eten we deze week?" value={chatText} maxLength={3000} rows={2} onChange={e => setChatText(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat(); } }} /><div><span>Recepten, maaltijden en extra boodschappen</span><button className="send-button" aria-label="Bericht versturen" disabled={chatBusy || !chatText.trim() || !data.aiConfigured}>{chatBusy ? <LoaderCircle size={16} className="spin" /> : <Send size={16} />}</button></div></form><p><Check size={12} />Deze assistent plaatst geen bestellingen.</p>
-      </div></aside>}
-    <nav className="mobile-nav">{nav.map(n => <button key={n.id} className={tab === n.id ? "active" : ""} onClick={() => { setTab(n.id); setChatOpen(false); }}><n.icon size={20} /><span>{n.id === "household" ? "Instellingen" : n.label}</span></button>)}<button className={chatOpen ? "active" : ""} onClick={() => setChatOpen(!chatOpen)}><MessageCircle size={20} /><span>Assistent</span></button></nav>
+    {chatOpen && <Modal title="Je keukenassistent" close={() => setChatOpen(false)} variant="assistant"><div className="chat-panel">
+      <div className="chat-messages" ref={chatMessages}>
+        {!data.messages.length && <><div className="chat-suggestions">{["Bekijk mijn opgeslagen Jumbo-lijstjes", "Bedenk een snelle vegetarische maaltijd voor twee", "Wat kan ik koken met mijn voorraad?"].map(text => <button key={text} onClick={() => setChatText(text)}>{text}<ArrowRight size={13} /></button>)}</div></>}
+        {data.messages.map(message => <div className={`chat-message ${message.role}`} key={message.id}><span className="message-author">{message.role === "assistant" ? "WEEKTABLE" : "JIJ"}</span><div className={`chat-bubble ${message.role}`}>{message.content}</div></div>)}{chatBusy && <div className="chat-bubble assistant thinking"><LoaderCircle size={15} className="spin" />Even meedenken…</div>}{chatError && <div className="chat-error" role="alert">{chatError}</div>}
+      </div><div className="chat-composer">{!data.aiConfigured && <div className="chat-config-note"><span className="connection-dot" />Voeg een API-sleutel toe om te chatten.<button onClick={() => navigate("household")}>Instellingen</button></div>}
+        <form onSubmit={e => { e.preventDefault(); sendChat(); }}><textarea aria-label="Bericht aan je keukenassistent" placeholder="Wat eten we deze week?" value={chatText} maxLength={3000} rows={2} onChange={e => setChatText(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat(); } }} /><div><button className="send-button" aria-label="Bericht versturen" disabled={chatBusy || !chatText.trim() || !data.aiConfigured}>{chatBusy ? <LoaderCircle size={16} className="spin" /> : <Send size={16} />}</button></div></form>
+      </div></div></Modal>}
+    {!chatOpen && cooking && <CookingView meal={cooking.meal} step={cooking.step} onStep={step => setCooking(current => current && ({ ...current, step }))}
+      close={() => setCooking(null)} aiConfigured={data.aiConfigured} ask={() => openAssistant(`Ik maak ‘${cooking.meal.recipe.title}’ voor ${cooking.meal.servings} porties${cooking.step ? ` en ben bij stap ${cooking.step}` : ""}. `)} />}
+    <nav className="mobile-nav" aria-label="Hoofdnavigatie">{navigation}</nav>
     {productItem && <JumboProductPicker key={ingredientKey(productItem)} item={productItem} selected={data.jumboProducts?.[ingredientKey(productItem)]} revision={productSend?.revision ?? data.revision} initialProducts={productSend?.pending[0]?.candidates} explanation={productSend?.pending[0]?.reason} allowClear={!productSend} select={chooseProduct} close={() => { productFlowToken.current++; setProductItem(null); if (productSend) { setProductSend(null); setNotice("Versturen geannuleerd. Er zijn geen producten verstuurd."); } }} />}
-    {dialog && <Modal recipe={dialog.kind === "recipe"} title={dialog.kind === "recipe" ? dialog.recipe ? "Een recept om te bewaren." : "Voeg een nieuwe favoriet toe." : dialog.kind === "meal" ? "Tijd voor een lekkere maaltijd." : dialog.pantry ? "Al in de voorraadkast." : "Iets extra’s voor de lijst."} close={() => setDialog(null)}>
-      {error && <p className="error" role="alert">{error}</p>}{dialog.kind === "recipe" && <RecipeForm recipe={dialog.recipe} save={save} busy={busy} />}{dialog.kind === "item" && <ItemForm pantry={dialog.pantry} save={save} busy={busy} />}
+    {dialog && <Modal recipe={dialog.kind === "recipe"} title={dialog.kind === "recipe" ? dialog.recipe ? "Recept bewerken" : "Nieuw recept" : dialog.kind === "meal" ? "Maaltijd plannen" : dialog.pantry ? "Voorraad toevoegen" : "Product toevoegen"} close={() => setDialog(null)}>
+      {error && <p className="error" role="alert">{error}</p>}{dialog.kind === "recipe" && <>
+        {dialog.recipe && data.aiConfigured && <button type="button" className="text-button inline recipe-assistant" onClick={() => { openAssistant(`Ik wil het bestaande recept ‘${dialog.recipe!.title}’ aanpassen. `); setDialog(null); }}><Sparkles size={16} />Bewerk met AI</button>}
+        <RecipeForm recipe={dialog.recipe} save={save} busy={busy} />
+      </>}{dialog.kind === "item" && <ItemForm pantry={dialog.pantry} save={save} busy={busy} />}
       {dialog.kind === "meal" && <form className="stack-form meal-form" onSubmit={async e => { e.preventDefault(); const f = new FormData(e.currentTarget); await save({ type: "meal", meal: { id: dialog.meal?.id || undefined, date: String(f.get("date")), slot: f.get("slot") as Meal["slot"], recipeId: String(f.get("recipe")), servings: Number(f.get("servings")), prepDate: String(f.get("prepDate") || "") || undefined } }); }}>
         <div className="form-grid"><label>Datum<input name="date" type="date" defaultValue={dialog.date} required /></label><label>Maaltijd<select name="slot" defaultValue={dialog.slot}>{slots.map(s => <option key={s} value={s}>{mealLabels[s]}</option>)}</select></label></div><label>Uit je receptenboek<select name="recipe" defaultValue={dialog.meal?.recipeId || ""} required><option value="" disabled>Kies iets lekkers</option>{data.recipes.map(r => <option value={r.id} key={r.id}>{r.title}</option>)}</select></label><label>Porties<input name="servings" type="number" defaultValue={dialog.meal?.servings || data.settings.people} min="1" max="50" required /></label>
         <label>Voorbereiden op <small>Optioneel, voor een maaltijd die je later opwarmt</small><input name="prepDate" type="date" defaultValue={dialog.meal?.prepDate} /></label>
