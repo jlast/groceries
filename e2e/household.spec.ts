@@ -24,7 +24,16 @@ test("household can join, plan meals, edit recipes, manage shopping and use the 
   await page.getByRole("button", { name: "Aan boodschappenlijst toevoegen", exact: true }).click();
   await expect(page.getByText("Coffee", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Coffee afvinken", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Coffee weer op de lijst zetten", exact: true })).toBeVisible();
+  const checkedCoffee = page.getByRole("button", { name: "Coffee weer op de lijst zetten", exact: true });
+  await expect(checkedCoffee).toBeVisible();
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const checkbox = (await checkedCoffee.boundingBox())!;
+    const icon = (await checkedCoffee.locator("svg").boundingBox())!;
+    expect(Math.abs(icon.x + icon.width / 2 - checkbox.x - checkbox.width / 2)).toBeLessThan(1);
+    expect(Math.abs(icon.y + icon.height / 2 - checkbox.y - checkbox.height / 2)).toBeLessThan(1);
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
   await page.getByRole("button", { name: "Voorraad toevoegen", exact: true }).click();
   await page.getByLabel("Product", { exact: true }).fill("Pasta");
   await page.getByLabel("Hoeveelheid", { exact: true }).fill("180");
