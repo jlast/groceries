@@ -30,12 +30,12 @@ test("household can join, plan meals, edit recipes, manage shopping and use the 
   await expect(page.getByRole("button", { name: "Pasta afvinken", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Receptenboek", exact: true }).first().click();
   await page.getByRole("button", { name: "Nieuw recept", exact: true }).click();
-  await page.getByLabel("Naam van het recept").fill("Test tomato toast");
+  await page.getByLabel("Naam van het recept").fill("Test tomato toast with roasted tomatoes, creamy cheese, fresh herbs and crispy buttered sourdough");
   await page.getByLabel("Ingrediënt 1", { exact: true }).fill("tomatoes");
   await page.getByLabel("Bereiding", { exact: true }).fill("Slice tomatoes and serve on toast.");
   await page.getByRole("button", { name: "Recept opslaan", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Test tomato toast", exact: true })).toBeVisible();
-  const desktopRecipe = page.getByRole("button", { name: "Test tomato toast", exact: true });
+  await expect(page.getByRole("button", { name: "Test tomato toast with roasted tomatoes, creamy cheese, fresh herbs and crispy buttered sourdough", exact: true })).toBeVisible();
+  const desktopRecipe = page.getByRole("button", { name: "Test tomato toast with roasted tomatoes, creamy cheese, fresh herbs and crispy buttered sourdough", exact: true });
   await desktopRecipe.evaluate(element => element.scrollIntoView({ block: "center" }));
   const scrolledPosition = await page.evaluate(() => window.scrollY);
   expect(scrolledPosition).toBeGreaterThan(0);
@@ -80,8 +80,23 @@ test("household can join, plan meals, edit recipes, manage shopping and use the 
   await expect(page.getByRole("heading", { name: "Hier begint een fijne week." })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: "test-results/mobile.png", fullPage: true });
+  const plannedMeal = page.getByRole("button", { name: /Avondeten: Pasta met citroen en spinazie/ });
+  await plannedMeal.click();
+  const mealDialog = page.getByRole("dialog");
+  await mealDialog.getByLabel("Uit je receptenboek").selectOption({ label: "Test tomato toast with roasted tomatoes, creamy cheese, fresh herbs and crispy buttered sourdough" });
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await mealDialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    for (const control of [mealDialog.getByLabel("Datum"), mealDialog.getByLabel("Uit je receptenboek"), mealDialog.getByRole("button", { name: "Maaltijd verwijderen" }), mealDialog.getByRole("button", { name: "Aan onze week toevoegen" })]) {
+      const bounds = await control.boundingBox();
+      expect(bounds!.x).toBeGreaterThanOrEqual(0);
+      expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
+    }
+  }
+  await mealDialog.getByRole("button", { name: "Venster sluiten" }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("navigation").last().getByRole("button", { name: "Receptenboek", exact: true }).click();
-  const recipeTitle = page.getByRole("button", { name: "Test tomato toast", exact: true });
+  const recipeTitle = page.getByRole("button", { name: "Test tomato toast with roasted tomatoes, creamy cheese, fresh herbs and crispy buttered sourdough", exact: true });
   await recipeTitle.evaluate(element => element.scrollIntoView({ block: "center" }));
   expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
   await recipeTitle.click();

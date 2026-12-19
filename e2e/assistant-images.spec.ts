@@ -18,6 +18,16 @@ test("recipe images are requested asynchronously and shown after polling", async
   await page.getByRole("button", { name: "AI-afbeelding maken voor Pasta met citroen en spinazie", exact: true }).click();
   const image = page.getByRole("img", { name: "Pasta met citroen en spinazie", exact: true });
   await expect(image).toBeVisible(); await expect.poll(() => image.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("navigation").last().getByRole("button", { name: "Onze week", exact: true }).click();
+  if (!await page.getByRole("button", { name: /Avondeten: Pasta met citroen en spinazie/ }).count()) {
+    await page.getByRole("button", { name: "Maaltijd toevoegen", exact: true }).click();
+    await page.getByLabel("Uit je receptenboek").selectOption("lemon-pasta");
+    await page.getByRole("button", { name: "Aan onze week toevoegen" }).click();
+  }
+  const mealImage = page.getByRole("button", { name: /Avondeten: Pasta met citroen en spinazie/ }).first().locator("img");
+  await expect(mealImage).toBeVisible();
+  await expect(mealImage).toHaveAttribute("src", `/api/recipe-images/${imageId}`);
   expect((await request.get(`/api/recipe-images/${imageId}`)).status()).toBe(401);
 });
 test("mobile kitchen assistant opens and reopens at the latest message without scrolling the page", async ({ page }) => {

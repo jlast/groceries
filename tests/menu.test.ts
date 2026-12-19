@@ -21,7 +21,7 @@ const dates = Array.from({ length: 7 }, (_, index) => plusDays(week, index));
 const recipe = (id: string, meat = false): Recipe => ({ id, title: `Maaltijd ${id}`, meal: "dinner", servings: 2, minutes: 25, ingredients: [{ name: meat ? "Kipfilet" : "Linzen", amount: 200, unit: "g" }], instructions: "Koken.", tags: meat ? [] : ["Vegetarisch"] });
 type Context = { stage: "assessment" | "proposals"; openDates: string[]; people: number; preferences: string; candidates: (Recipe & { ref: string })[]; slots: { ref: string; date: string }[]; existingTitles: string[] };
 function assessmentOutput(context: Context, eligible = context.candidates.map(item => item.id)) {
-  return { suitability: Object.fromEntries(context.candidates.map(item => [item.ref, { suitable: eligible.includes(item.id), reason: eligible.includes(item.id) ? "Past bij de eetvoorkeuren." : "Bevat kip en past niet bij vegetarisch." }])) };
+  return { suitability: Object.fromEntries(context.candidates.map(item => [item.ref, { suitable: eligible.includes(item.id), blockedDates: [] as string[], reason: eligible.includes(item.id) ? "Past bij de eetvoorkeuren." : "Bevat kip en past niet bij vegetarisch." }])) };
 }
 function draftOutput(context: Context) {
   return { proposals: Object.fromEntries(context.slots.map(({ ref, date }) => [ref, { recipe: { title: `Nieuw recept ${date}`, meal: "dinner", servings: context.people, minutes: 20, ingredients: [{ name: "Tomaat", amount: 500, unit: "g" }], instructions: "Snijd de tomaten en maak er een warme maaltijd van.", tags: ["Vegetarisch"] }, reason: "Nieuw voorstel omdat er te weinig passende recepten zijn." }])) };
@@ -116,6 +116,25 @@ test("sufficient suitable recipes fill all empty evenings without repeats or new
   assert.equal(count(), 1);
   assert.deepEqual(readState().meals.map(meal => meal.date), dates);
 });
+test("saved recipes respect planning days and proposals cover dates without a compatible recipe", async () => {
+  const preferences = "Dinsdag en woensdag niet koken. Voorbereiden op zondag of maandag.";
+  updateState(readState().revision, state => { state.settings.preferences = preferences; state.recipes = [recipe("linzen")]; });
+  mockModel(context => {
+    assert.equal(context.preferences, preferences);
+    if (context.stage === "assessment") {
+      const result = assessmentOutput(context);
+      result.suitability.r0.blockedDates = dates.slice(0, 5);
+      return result;
+    }
+    assert.ok(!context.openDates.includes(dates[5]));
+    assert.ok(context.openDates.includes(dates[6]));
+    return draftOutput(context);
+  });
+  const result = await generateDinnerMenu(week, readState().revision, "manual", now);
+  assert.equal(result.planned, 1);
+  assert.equal(readState().meals[0].date, dates[5]);
+  assert.ok(readState().menuProposals?.some(proposal => proposal.date === dates[6]));
+});
 test("repeated generation preserves pending proposals without another AI request", async () => {
   const count = mockModel(context => output(context, ["linzen"]));
   await generateDinnerMenu(week, readState().revision, "manual", now);
@@ -130,7 +149,7 @@ test("missing assessments and invented assessment keys never schedule unassessed
       assert.equal(context.stage, "assessment");
       const result = assessmentOutput(context, ["linzen"]);
       if (scenario === "missing") delete result.suitability.r1;
-      else result.suitability.invented = { suitable: true, reason: "Invented" };
+      else result.suitability.invented = { suitable: true, blockedDates: [], reason: "Invented" };
       return result;
     });
     await assert.rejects(generateDinnerMenu(week, before.revision, "manual", now), /geschiktheid.*ongeldige gegevens/);

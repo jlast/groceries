@@ -56,17 +56,37 @@ export async function generateDinnerMenu(week: string, revision: number, source:
     const signal = AbortSignal.timeout(50000);
     const refs = candidates.map((_, index) => `r${index}`);
     const assessment = candidates.length ? await requestMenuData({
-      schema: menuAssessmentSchema(refs), name: "dinner_suitability", signal, revision,
+      schema: menuAssessmentSchema(refs, openDates), name: "dinner_suitability", signal, revision,
       label: "De geschiktheid van je opgeslagen recepten kon niet worden beoordeeld",
-      maxTokens: Math.min(6000, 1000 + candidates.length * 100),
-      instruction: "Assess each saved dinner recipe against the household's eating preferences and exclusions using actual ingredients and tags. For EVERY supplied ref, give suitable true/false and a concise Dutch reason. Do not plan dates, choose recipe IDs or create new recipes. Do not mark an unsuitable recipe suitable just to fill a week.",
-      context: { stage: "assessment", week, openDates, people: state.settings.people, preferences: state.settings.preferences, candidates: candidates.map(({ instructions: _, ...recipe }, index) => ({ ...recipe, ref: refs[index] })) },
+      maxTokens: Math.min(6000, 1000 + candidates.length * 160),
+      instruction: "Assess each saved dinner recipe against the household's eating preferences and exclusions using actual ingredients and tags. For EVERY supplied ref, give suitable true/false for general dietary fit, blockedDates for openDates on which the recipe conflicts with the household's planning preferences, and a concise Dutch reason. Interpret preferences as food requirements and scheduling constraints, including days without cooking and stated prep days. Allow a recipe on a no-cook date only if it can be prepared on a permitted earlier date, no earlier than today, and served with only reheating or simple assembly. Use empty blockedDates when no date is excluded. Do not choose recipe IDs or create recipes. Do not mark an unsuitable recipe suitable just to fill a week.",
+      context: { stage: "assessment", week, today, openDates, people: state.settings.people, preferences: state.settings.preferences, candidates: candidates.map(({ instructions: _, ...recipe }, index) => ({ ...recipe, ref: refs[index] })) },
     }) : { suitability: {} };
     const lastUsed = (id: string) => state.meals.filter(meal => meal.slot === "dinner" && meal.recipeId === id && meal.date < week).map(meal => meal.date).sort().at(-1) ?? "";
-    const eligible = candidates.filter((_, index) => assessment.suitability[refs[index]].suitable).sort((a, b) => lastUsed(a.id).localeCompare(lastUsed(b.id)));
-    const selected = eligible.slice(0, openDates.length);
-    const days: MenuDay[] = selected.map((recipe, index) => ({ date: openDates[index], recipe_id: recipe.id, proposal: null, reason: assessment.suitability[refs[candidates.indexOf(recipe)]].reason }));
-    const shortageDates = openDates.slice(selected.length);
+    const eligible = candidates.map((recipe, index) => ({ recipe, assessment: assessment.suitability[refs[index]] }))
+      .filter(item => item.assessment.suitable).sort((a, b) => lastUsed(a.recipe.id).localeCompare(lastUsed(b.recipe.id)));
+    const assignments = new Map<string, (typeof eligible)[number]>();
+    function assign(item: (typeof eligible)[number], visited: Set<string>): boolean {
+      const possible = openDates.filter(date => !visited.has(date) && !item.assessment.blockedDates.includes(date));
+      const free = possible.find(date => !assignments.has(date));
+      if (free) { assignments.set(free, item); return true; }
+      for (const date of possible) {
+        if (visited.has(date)) continue;
+        visited.add(date);
+        if (assign(assignments.get(date)!, visited)) { assignments.set(date, item); return true; }
+      }
+      return false;
+    }
+    for (const item of eligible) {
+      if (assignments.size === openDates.length) break;
+      assign(item, new Set());
+    }
+    const selected = openDates.flatMap(date => {
+      const item = assignments.get(date);
+      return item ? [{ date, recipe_id: item.recipe.id, proposal: null, reason: item.assessment.reason }] : [];
+    });
+    const days: MenuDay[] = [...selected];
+    const shortageDates = openDates.filter(date => !assignments.has(date));
     let warning = "";
     if (shortageDates.length) {
       const draftRefs = shortageDates.map((_, index) => `d${index}`);
@@ -75,8 +95,8 @@ export async function generateDinnerMenu(week: string, revision: number, source:
         const drafts = await requestMenuData({
           schema: menuDraftsSchema(draftRefs), name: "dinner_proposals", signal, revision,
           label: "Nieuwe receptvoorstellen konden niet worden samengesteld", maxTokens: Math.min(10000, 1600 * shortageDates.length),
-          instruction: "Create one NEW distinct Dutch dinner proposal for EVERY supplied ref. Respect the household's eating preferences, exclusions and exact people count. Never reuse existingTitles or pendingTitles or duplicate a title within this response. These are unsaved drafts, not planned meals. Do not return recipe IDs or dates. Keep titles short, use explicit supported ingredient units, capitalize ingredient names, and write 3–5 concise numbered cooking steps. Do not use Jumbo, prices or orders.",
-          context: { stage: "proposals", week, openDates: shortageDates, slots: draftRefs.map((ref, index) => ({ ref, date: shortageDates[index] })), people: state.settings.people, preferences: state.settings.preferences, existingTitles },
+          instruction: "Create one NEW distinct Dutch dinner proposal for EVERY supplied ref. Respect the household's eating preferences, exclusions and exact people count. Apply scheduling preferences to the specific date for each ref. On a day when the household does not want to cook, propose a dish that can be prepared on a stated earlier prep day, no earlier than today, and only needs reheating or simple assembly on the serving day. Put the suggested prep day and what to do on the serving day in the Dutch reason. If no prep day is feasible, choose a no-cook dinner for that date consistent with all food restrictions. Never reuse existingTitles or pendingTitles or duplicate a title within this response. These are unsaved drafts, not planned meals. Do not return recipe IDs or dates. Keep titles short, use explicit supported ingredient units, capitalize ingredient names, and write 3–5 concise numbered cooking steps. Do not use Jumbo, prices or orders.",
+          context: { stage: "proposals", week, today, openDates: shortageDates, slots: draftRefs.map((ref, index) => ({ ref, date: shortageDates[index] })), people: state.settings.people, preferences: state.settings.preferences, existingTitles },
           validate: value => {
             const titles = new Set(existingTitles.map(title => title.trim().toLowerCase()));
             for (const ref of draftRefs) {

@@ -35,6 +35,14 @@ test("each member manages only their own email preferences, also on mobile", asy
     expect((await (await page.request.get("/api/notifications")).json()).preferences.enabled).toBe(true);
     await otherPage.reload(); await expect(otherPage.getByLabel("E-mailmeldingen ontvangen", { exact: true })).not.toBeChecked();
     await otherPage.getByLabel("E-mailmeldingen ontvangen", { exact: true }).check();
+    for (const width of [390, 320]) {
+      await otherPage.setViewportSize({ width, height: 844 });
+      expect(await otherPanel.getByLabel("Tijdstip bestelherinnering").evaluate(input => {
+        const fieldset = input.closest("fieldset")!.getBoundingClientRect();
+        const field = input.getBoundingClientRect();
+        return field.left >= fieldset.left && field.right <= fieldset.right;
+      })).toBe(true);
+    }
     await otherPanel.screenshot({ path: "test-results/notification-settings-mobile.png" });
     expect(await otherPage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   } finally { await second.close(); }

@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import { db, newId } from "./db";
 
@@ -34,12 +34,35 @@ export async function setSession(id: string) {
   (await cookies()).set(cookieName, `${payload}.${sign(payload)}`, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/", maxAge: 7 * 86400 });
 }
 export async function clearSession() { (await cookies()).delete(cookieName); }
-export function createMember(name: string, password: string, invite: string) {
-  if (!safeEqual(invite, inviteCode())) throw new Error("De uitnodigingscode is onjuist.");
-  if (db().prepare("SELECT id FROM members WHERE name=? COLLATE NOCASE").get(name)) throw new Error("Deze naam is al geregistreerd. Log in met je bestaande account.");
-  const id = newId();
-  db().prepare("INSERT INTO members VALUES (?,?,?)").run(id, name, hashPassword(password));
-  return id;
+const inviteLinkPrefix = "link_";
+const inviteHash = (token: string) => createHash("sha256").update(token).digest("hex");
+
+export function createHouseholdInvite() {
+  const token = inviteLinkPrefix + randomBytes(32).toString("base64url");
+  const now = Date.now();
+  db().prepare("DELETE FROM household_invites WHERE expires <= ?").run(now);
+  db().prepare("INSERT INTO household_invites VALUES (?,?)").run(inviteHash(token), now + 24 * 60 * 60 * 1000);
+  return token;
+}
+
+export function createMember(name: string, password: string, invite: string, fromLink = false) {
+  if (!fromLink && !safeEqual(invite, inviteCode())) throw new Error("De uitnodigingscode is onjuist.");
+  const database = db();
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    if (fromLink) {
+      const used = database.prepare("DELETE FROM household_invites WHERE token_hash=? AND expires>?").run(inviteHash(invite), Date.now());
+      if (!used.changes) throw new Error("Deze uitnodigingslink is verlopen of al gebruikt. Vraag een nieuwe link.");
+    }
+    if (database.prepare("SELECT id FROM members WHERE name=? COLLATE NOCASE").get(name)) throw new Error("Deze naam is al geregistreerd. Log in met je bestaande account.");
+    const id = newId();
+    database.prepare("INSERT INTO members VALUES (?,?,?)").run(id, name, hashPassword(password));
+    database.exec("COMMIT");
+    return id;
+  } catch (error) {
+    database.exec("ROLLBACK");
+    throw error;
+  }
 }
 export function checkRateLimit(key: string, limit: number, windowMs = 15 * 60000) {
   const now = Date.now();
