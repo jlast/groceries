@@ -28,7 +28,7 @@ The app works without an AI key or a Jumbo connection. Four editable starter rec
 - Optional automatic dinner-menu generation at the household's planning day/time, using suitable saved recipes and leaving shortages as new recipe proposals. Existing meals stay in place; drafts enter the recipe book and shopping list only after choosing **Bewaar en plan in**.
 - Durable preparation of the upcoming delivery period's local shopping draft. The scheduler checks every minute while the app server is online and catches up on missed planning times before the delivery date.
 - Optional AI chat: creates recipes, adds extras, schedules existing recipes individually or for a whole week, and reads named Jumbo lists for individual recipe imports. Changes are validated and saved atomically, with shared-edit revision checks.
-- Optional Jumbo MCP: product search, live basket reads, and explicitly sending unchecked shopping items to the **Jumbo shopping list**.
+- Optional Jumbo MCP: product search, live basket reads, and explicitly filling the **online Jumbo basket** from unchecked shopping items.
 - Responsive phone/desktop layout, home-screen web manifest, Docker deployment, GitHub checks and manual AWS deployment workflow.
 
 The app polls household state every 30 seconds; it is not a real-time collaboration service. The initial implementation is for **one trusted household per deployment**. Everyone has equal permissions. No account-recovery email service is configured.
@@ -95,13 +95,11 @@ The AWS and Compose images add saved-list tools through `deploy/jumbo-server.mjs
 
 ### Choose actual Jumbo products
 
-In **Boodschappenlijst**, **Naar Jumbo-lijst sturen** first searches real catalogue products in batches. A certain name/pack match is selected automatically; multiple plausible brands, milk variants, missing packs or unavailable saved choices produce a product-choice prompt. Only after all choices are resolved does sending begin. Closing a choice prompt cancels sending. Previously chosen available products are reused. Searches use MCP directly and do not consume GPT tokens.
+In **Boodschappenlijst**, **Naar Jumbo-mandje sturen** first searches real catalogue products in batches. A certain name/pack match is selected automatically; multiple plausible brands, milk variants, missing packs or unavailable saved choices produce a product-choice prompt. Only after all choices are resolved does sending begin. Closing a choice prompt cancels sending. Previously chosen available products are reused. Searches use MCP directly and do not consume GPT tokens.
 
 You can still use **Jumbo-product kiezen** on an individual ingredient to search and set a preference in advance. **Ander Jumbo-product kiezen** changes it; **Productkeuze vergeten** clears it so the next send searches again. Choices are verified by SKU and stored under quantity-independent ingredient keys.
 
-Sending now calls the product-only MCP operation: nonempty SKUs and an empty `term`, which is the actual product-row shape rather than a note. There is no note fallback. Existing canonical products are reused; ingredient aliases selecting the same SKU become one product entry. Old app-tracked rows or exact legacy quantity notes for the requested ingredients are retired only after the real products have been read back. Cleanup intent is durable so retrying does not duplicate products. Other manual notes and unrelated entries remain untouched. Existing SKU-only entries are enriched with real catalogue names rather than `Product 753536PAK`.
-
-The requested ingredient quantities remain in Weektable. This shopping-list API has no structured quantity field; this operation confirms product SKUs, not package counts. Pack counts are not automatically calculated and the basket is not changed. Unknown/unavailable selections stop the send instead of becoming notes.
+Sending calls `jumbo_fill_basket`. Weektable converts matched ingredient quantities to packages, rounds up, and adds only the shortfall against the active online basket. Existing quantities are never reduced. If a weight or volume cannot be converted from the product’s package size, use a compatible product or specify the desired number of packs in pieces. The updated basket is read back by SKU and quantity. Checkout remains in Jumbo.
 
 ### Import named lists through the kitchen assistant
 
@@ -143,16 +141,11 @@ The Shopping screen displays transport connectivity and exposes live calls. “C
 
 ### Capabilities and remaining integration work
 
-The pinned server provides shopping-list writes and basket reads. It has **no basket-write, delivery-slot or order-submission tools**. Accordingly:
+The pinned upstream server provides basket reads. The Weektable extension adds an explicit online basket fill using `AddBasketLines` and verifies the active basket after that request. Read retries do not replay writes. The kitchen assistant does not have access to basket writes.
 
-- Sending items uses matched or confirmed SKUs and verifies actual product rows, never notes. Compatible ingredient demands are combined before matching; repeated sends reuse the same products. Remote identities and pending app-note cleanup are saved in `/data/weektable-list-sync.json`. Unrelated entries are preserved. Automatic package-count optimization and basket synchronization are not implemented.
-- The website independently reads the live Jumbo list before and after the sync call. It verifies every requested SKU and derives counts from those snapshots instead of trusting MCP counters. A missing requested SKU rejects the success response; read retries never replay writes. If a list row ID is also reported as a basket-line ID, that row alone is not accepted as independent shopping-list proof, nor removed during note cleanup. The sender then needs a separately confirmed shopping-list product.
-- **Teruggelezen bij Jumbo → Deze verzending** shows the selected product names, SKUs, local requested quantities, before/after presence and verification time. The full API list is expandable and no longer clipped to a short scroll area. **Jumbo-lijst bekijken** rereads it, and the receipt flags a requested product that has since disappeared. This evidence concerns the Jumbo API's active list and product codes; it does not assert that requested package counts were saved or that the mobile app UI was independently inspected.
-- Delivery settings are preferences, **not reservations**.
-- Product matching is conservative and prompts on uncertainty. The per-ingredient picker provides an override. The separate generic search panel still exposes the MCP response for inspection.
-- The app links to Jumbo for checkout. It **cannot submit an order**. Both the HTTP API and MCP wrapper allowlist reject order/payment operations, even if a future server advertises them.
-
-The next integration milestone requires an authenticated Jumbo browser session to establish working basket mutations and delivery selection. No unsupported API mutations have been invented.
+- Delivery settings are preferences, not reservations.
+- Product matching prompts when uncertain. The per-ingredient picker provides an override.
+- The app links to Jumbo for checkout. The HTTP API and MCP wrapper allowlist reject order and payment operations.
 
 Before enabling order submission, implement a durable approval record bound to the exact live basket, quantities, total/fees, delivery slot, address and approving member; expire it on material changes; require explicit final consent; and reconcile ambiguous submission responses before retrying. Scheduled jobs must never create approval. This version does not claim that future checkout flow is implemented.
 
@@ -230,11 +223,11 @@ The workflow builds the MCP from pinned upstream commit `7913bad2725b35b4c427425
    ```
 
 5. Paste the copied session key into the hidden prompt and press Enter. It will not be echoed. The helper also accepts the complete `JUMBO_REFRESH_TOKEN=...` line from the login output. Do not pass the key as a shell argument or paste it into GitHub/chat.
-6. Reload the website, open **Boodschappenlijst → Huidig winkelmandje bekijken** to verify the live Jumbo login. Try product search next. Sending the shopping list is a separate explicit action.
+6. Reload the website, open **Boodschappenlijst → Huidig winkelmandje bekijken** to verify the live Jumbo login. Try product search next. Filling the online basket is a separate explicit action.
 
 The helper stops the MCP before atomically installing the new session, then restarts the same container. It shares a lock with deployments and rejects replay of an already imported bootstrap token, preserving any later rotated session. Regular deployments never import old login credentials and do not replace the token file or `weektable-list-sync.json`. No Jumbo login secret is needed in GitHub.
 
-If Jumbo reports `invalid_grant` or the session is revoked, repeat the local login to obtain a **new** session key and rerun the helper. If a deployment is in progress, wait for it to complete before connecting. The login helper only stores the session; the website's live basket read confirms whether Jumbo accepts it. The app can search products, read the basket and send items to the shopping list; basket writes, delivery reservation and checkout are not provided by the pinned MCP.
+If Jumbo reports `invalid_grant` or the session is revoked, repeat the local login to obtain a **new** session key and rerun the helper. If a deployment is in progress, wait for it to complete before connecting. The login helper only stores the session; the website's live basket read confirms whether Jumbo accepts it. The app can search products, read the basket and fill it through the Weektable MCP extension. Delivery reservation and checkout remain in Jumbo.
 
 ## Manual Docker hosting with your own domain
 

@@ -26,9 +26,9 @@ test("choose, remember, send and clear a real Jumbo product for a shopping ingre
       selected = body.sku !== null; offset++;
       return route.fulfill({ json: { revision: body.revision + 1 } });
     }
-    expect(body.operation).toBe("syncList"); expect(selected).toBe(true);
-    const row = { id: "confirmed", term: "", sku: product.sku, completed: false, product };
-    await route.fulfill({ json: { status: "ok", products_only: true, activated_first: false, added: [row], updated: [], unchanged: [], quantities_confirmed: false, shopping_list: { isActive: true, items: [row] } } });
+    expect(body.operation).toBe("syncBasket"); expect(selected).toBe(true);
+    const row = { id: "confirmed", sku: product.sku, title: product.title, quantity: 1 };
+    await route.fulfill({ json: { added: 1, basket: { id: "basket", lines: [row] } } });
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Boodschappenlijst" }).first().click();
@@ -45,8 +45,8 @@ test("choose, remember, send and clear a real Jumbo product for a shopping ingre
   await page.reload();
   await page.getByRole("button", { name: "Boodschappenlijst" }).first().click();
   await expect(page.locator(".selected-jumbo-product").filter({ hasText: product.title })).toBeVisible();
-  await page.getByRole("button", { name: "Naar Jumbo-lijst sturen" }).click();
-  await expect(page.locator(".jumbo-confirmed-list")).toContainText(product.title);
+  await page.getByRole("button", { name: "Naar Jumbo-mandje sturen" }).click();
+  await expect(page.getByRole("list", { name: "Producten in je Jumbo-winkelmandje" })).toContainText(product.title);
   await page.setViewportSize({ width: 390, height: 844 });
   if (await closeAssistant.isVisible()) await closeAssistant.click();
   await page.getByRole("button", { name: "Jumbo-product kiezen voor Snoeptomaten", exact: true }).click();

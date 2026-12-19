@@ -6,7 +6,7 @@ const aliases: Record<string, string> = { snoeptomaten: "snacktomaat", snoeptoma
 function words(value: string) {
   return value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\d+(?:[.,]\d+)?\s*(?:kg|gram|g|milliliter|ml|liter|litre|l|stuks?)\b/g, " ").replace(/[^a-z]+/g, " ").split(/\s+/).filter(word => word && !["van", "de", "het", "een", "snackgroente"].includes(word)).map(word => aliases[word] ?? word);
 }
-function pack(value: string): { amount: number; unit: string } | null {
+export function pack(value: string): { amount: number; unit: string } | null {
   const found = value.toLowerCase().match(/(?:^|[^\d.,])(?:(\d+)\s*x\s*)?(\d+(?:[.,]\d+)?)\s*(kg|g|ml|liter|l|stuks?)\s*$/);
   if (!found) return null;
   const unit = found[3];

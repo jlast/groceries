@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { getProducts, enrichShoppingList, searchCatalog } from "../deploy/jumbo-products.mjs";
+import { getProducts, enrichShoppingList, searchCatalog, fillBasket } from "../deploy/jumbo-products.mjs";
 
 const product = { sku: "753536PAK", title: "Jumbo Halfvolle Melk 1,5 L", packSizeDisplay: "1.5 L", image: null, price: { price: 179, promoPrice: null }, availability: { isAvailable: true } };
 test("product lookup returns actual names and packs and binds SKUs as GraphQL variables", async () => {
@@ -26,4 +26,23 @@ test("failed catalogue lookups preserve the real list and report missing names",
 test("search choices are hydrated from real returned SKUs and retain unavailable status", async () => {
   const result = await searchCatalog({ searchProducts: async () => ({ products: [{ sku: product.sku }] }), executeGraphql: async () => ({ p0: { ...product, availability: { isAvailable: false } } }) }, { query: "melk" });
   assert.equal(result.products[0].sku, product.sku); assert.equal(result.products[0].is_available, false);
+});
+
+test("basket fill adds only the shortfall and a repeated fill makes no write", async () => {
+  const lines = [{ sku: "milk", quantity: 2 }, { sku: "unrelated", quantity: 3 }];
+  let writes = 0;
+  const client = {
+    getBasket: async () => ({ id: "active", lines: structuredClone(lines) }),
+    executeGraphql: async (query: string, variables: unknown) => {
+      assert.match(query, /addBasketLines/);
+      assert.deepEqual(variables, { input: { type: "ECOMMERCE", lines: [{ sku: "milk", quantity: 1 }] } });
+      writes++;
+      lines[0].quantity++;
+      return { addBasketLines: { __typename: "Basket", id: "active" } };
+    },
+  };
+  const input = { lines: [{ sku: "milk", quantity: 3 }] };
+  assert.deepEqual(await fillBasket(client, input), { added: 1, basket: { id: "active", lines } });
+  assert.equal((await fillBasket(client, input)).added, 0);
+  assert.equal(writes, 1);
 });

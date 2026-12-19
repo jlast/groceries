@@ -4,7 +4,7 @@ export const notificationKinds = ["menu_ready", "list_ready", "attention", "orde
 export type NotificationKind = typeof notificationKinds[number];
 export const notificationLabels: Record<NotificationKind, string> = {
   menu_ready: "Je weekmenu staat klaar",
-  list_ready: "Je boodschappenlijst staat klaar bij Jumbo",
+  list_ready: "Je Jumbo-winkelmandje staat klaar",
   attention: "Je boodschappen hebben aandacht nodig",
   order_reminder: "Herinnering om je bestelling af te ronden",
   preparation_failed: "De automatische voorbereiding is niet gelukt",

@@ -5,7 +5,7 @@ import { apiError, checkOrigin, readJson } from "@/lib/http";
 import { callJumbo, jumboStatus } from "@/lib/jumbo";
 import { ingredientSchema } from "@/lib/schema";
 import { selectJumboProduct } from "@/lib/jumbo-selection";
-import { prepareProductBatch, sendProductList } from "@/lib/jumbo-send";
+import { prepareProductBatch, sendProductsToBasket } from "@/lib/jumbo-send";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function GET() {
@@ -22,7 +22,7 @@ export async function POST(request: Request) {
       z.object({ operation: z.literal("productOptions"), query: z.string().trim().min(1).max(120) }),
       z.object({ operation: z.literal("selectProduct"), ingredient: ingredientSchema.pick({ name: true, unit: true }), sku: z.string().min(1).max(80).nullable(), revision: z.number().int() }),
       z.object({ operation: z.literal("prepareProducts"), week: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), revision: z.number().int(), offset: z.number().int().min(0).max(100) }),
-      z.object({ operation: z.literal("syncList"), week: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), revision: z.number().int() }),
+      z.object({ operation: z.literal("syncBasket"), week: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), revision: z.number().int() }),
     ]).parse(await readJson(request));
     if (data.operation === "basket") return NextResponse.json(await callJumbo("jumbo_get_basket"));
     if (data.operation === "list") return NextResponse.json(await callJumbo("jumbo_read_shopping_list"));
@@ -30,6 +30,6 @@ export async function POST(request: Request) {
     if (data.operation === "productOptions") return NextResponse.json(await callJumbo("jumbo_search_catalog", { query: data.query }));
     if (data.operation === "selectProduct") return NextResponse.json(await selectJumboProduct(data.revision, data.ingredient, data.sku));
     if (data.operation === "prepareProducts") return NextResponse.json(await prepareProductBatch(data.week, data.revision, data.offset));
-    return NextResponse.json(await sendProductList(data.week, data.revision));
+    return NextResponse.json(await sendProductsToBasket(data.week, data.revision));
   } catch (error) { return apiError(error); }
 }

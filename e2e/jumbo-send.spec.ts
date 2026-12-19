@@ -23,14 +23,14 @@ for (const cancel of [false, true]) test(cancel ? "cancelling an uncertain match
       ] } });
     }
     if (body.operation === "selectProduct") { expect(body.sku).toBe("milk"); chosen = true; return route.fulfill({ json: { revision: body.revision + 1 } }); }
-    expect(body.operation).toBe("syncList"); expect(chosen).toBe(true); sent++;
-    const rows = [tomato, milk].map(product => ({ id: product.sku, sku: product.sku, term: product.title, completed: false, product }));
-    await route.fulfill({ json: { status: "ok", products_only: true, quantities_confirmed: false, activated_first: false, added: rows, updated: [], unchanged: [], shopping_list: { isActive: true, items: rows } } });
+    expect(body.operation).toBe("syncBasket"); expect(chosen).toBe(true); sent++;
+    const lines = [tomato, milk].map(product => ({ id: product.sku, sku: product.sku, title: product.title, quantity: 1 }));
+    await route.fulfill({ json: { added: 2, basket: { id: "basket", lines } } });
   });
   await page.goto("/"); await page.getByRole("button", { name: "Boodschappenlijst" }).first().click();
-  await page.getByRole("button", { name: "Naar Jumbo-lijst sturen" }).click();
+  await page.getByRole("button", { name: "Naar Jumbo-mandje sturen" }).click();
   const dialog = page.getByRole("dialog", { name: "Jumbo-product kiezen" });
   await expect(dialog.getByText("Welke melkvariant bedoel je?")).toBeVisible(); expect(sent).toBe(0);
   if (cancel) { await dialog.getByRole("button", { name: "Venster sluiten" }).click(); await expect(page.getByRole("status").filter({ hasText: "geannuleerd" })).toBeVisible(); expect(sent).toBe(0); }
-  else { await dialog.getByRole("button", { name: "Kies Jumbo Halfvolle Melk" }).click(); await expect(page.locator(".jumbo-confirmed-list")).toContainText(tomato.title); await expect(page.locator(".jumbo-confirmed-list")).toContainText(milk.title); expect(sent).toBe(1); }
+  else { await dialog.getByRole("button", { name: "Kies Jumbo Halfvolle Melk" }).click(); await expect(page.getByRole("list", { name: "Producten in je Jumbo-winkelmandje" })).toContainText(tomato.title); await expect(page.getByRole("list", { name: "Producten in je Jumbo-winkelmandje" })).toContainText(milk.title); expect(sent).toBe(1); }
 });

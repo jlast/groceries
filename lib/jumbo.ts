@@ -2,7 +2,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 // Deliberate server-side allowlist: no checkout/order/payment tools can be called.
-const allowed = new Set(["jumbo_login", "jumbo_search_products", "jumbo_get_basket", "jumbo_get_shopping_list", "jumbo_add_shopping_list_items", "jumbo_sync_shopping_list", "jumbo_sync_products", "jumbo_list_saved_lists", "jumbo_get_saved_list", "jumbo_get_products", "jumbo_search_catalog", "jumbo_read_shopping_list"]);
+const allowed = new Set(["jumbo_login", "jumbo_search_products", "jumbo_get_basket", "jumbo_fill_basket", "jumbo_get_shopping_list", "jumbo_add_shopping_list_items", "jumbo_sync_shopping_list", "jumbo_sync_products", "jumbo_list_saved_lists", "jumbo_get_saved_list", "jumbo_get_products", "jumbo_search_catalog", "jumbo_read_shopping_list"]);
 async function connected<T>(operation: (client: Client) => Promise<T>, signal?: AbortSignal) {
   if (!process.env.JUMBO_MCP_URL) throw new Error("Jumbo is niet verbonden. Stel JUMBO_MCP_URL in op de server.");
   const client = new Client({ name: "weektable", version: "0.1.0" });
@@ -16,7 +16,7 @@ export async function jumboStatus() {
   if (!process.env.JUMBO_MCP_URL) return { connected: false, configured: false, tools: [], basketWrites: false, delivery: false, checkout: false };
   return connected(async client => {
     const tools = await client.listTools({}, { timeout: 15000 });
-    return { connected: true, configured: true, tools: tools.tools.map(t => t.name), basketWrites: false, delivery: false, checkout: false };
+    return { connected: true, configured: true, tools: tools.tools.map(t => t.name), basketWrites: tools.tools.some(t => t.name === "jumbo_fill_basket"), delivery: false, checkout: false };
   });
 }
 export async function callJumbo(name: string, args: Record<string, unknown> = {}, signal?: AbortSignal) {
