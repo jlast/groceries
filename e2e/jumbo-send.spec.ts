@@ -34,8 +34,11 @@ for (const cancel of [false, true]) test(cancel ? "cancelling an uncertain match
     for (const width of [320, 390]) {
       await page.setViewportSize({ width, height: 844 });
       await expect(send).toBeInViewport();
+      const picker = page.locator(".date-navigator");
+      await expect(picker.getByRole("button", { name: "Vorige week" })).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      await expect(picker).toHaveCSS("border-bottom-width", "1px");
       const bounds = await page.locator(".order-week-toolbar").evaluate(toolbar => {
-        const picker = toolbar.querySelector(".week-control")!.getBoundingClientRect();
+        const picker = toolbar.querySelector(".date-navigator")!.getBoundingClientRect();
         const status = toolbar.querySelector(".order-week-status")!.getBoundingClientRect();
         const container = toolbar.getBoundingClientRect();
         const count = document.querySelector(".order-count")!;

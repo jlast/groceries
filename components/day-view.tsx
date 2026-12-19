@@ -1,6 +1,7 @@
 "use client";
 
-import { CalendarDays, ChevronLeft, ChevronRight, CookingPot, Plus } from "lucide-react";
+import { CalendarDays, CookingPot, Plus } from "lucide-react";
+import { DateNavigator } from "./date-navigator";
 import { weekday } from "@/lib/delivery";
 import { dayLabels, mealLabels } from "@/lib/locale";
 import { plusDays } from "@/lib/planning";
@@ -30,11 +31,10 @@ export function DayView({ date, today, meals, recipes, images, onDate, onAdd, on
   }
 
   return <section className="day-view" aria-label="Dagmaaltijden">
-    <div className="day-toolbar">
-      <button type="button" className="icon-button" aria-label="Vorige dag" onClick={() => onDate(plusDays(date, -1))}><ChevronLeft size={20} /></button>
-      <div><time dateTime={date}>{fullDate(date)}</time>{date !== today && <button className="text-button" onClick={() => onDate(null)}>Terug naar vandaag</button>}</div>
-      <button type="button" className="icon-button" aria-label="Volgende dag" onClick={() => onDate(plusDays(date, 1))}><ChevronRight size={20} /></button>
-    </div>
+    <DateNavigator unit="dag" onPrevious={() => onDate(plusDays(date, -1))} onNext={() => onDate(plusDays(date, 1))}>
+      <time className="date-navigator-value" dateTime={date}>{fullDate(date)}</time>
+      {date !== today && <button className="text-button" onClick={() => onDate(null)}>Terug naar vandaag</button>}
+    </DateNavigator>
 
     <section className="day-section" aria-labelledby="day-menu-title">
       <div className="day-section-heading"><h2 id="day-menu-title">Op het menu</h2><button className="button" onClick={onAdd}><Plus size={17} />Maaltijd toevoegen</button></div>

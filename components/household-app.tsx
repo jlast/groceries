@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { HouseholdInvite } from "./household-invite";
 import { DayView, type CookingMeal } from "./day-view";
+import { DateNavigator } from "./date-navigator";
 import { CookingView } from "./cooking-view";
-import { ArrowDown, ArrowRight, BookOpen, CalendarDays, Check, CheckCheck, ChevronLeft, ChevronRight, CircleHelp, Clock3, Ellipsis, ExternalLink, Leaf, LoaderCircle, LogOut, MessageCircle, Plus, Search, Send, ShoppingBasket, Sparkles, Trash2, Users, X } from "lucide-react";
+import { ArrowDown, ArrowRight, BookOpen, CalendarDays, Check, CheckCheck, CircleHelp, Clock3, Ellipsis, ExternalLink, Leaf, LoaderCircle, LogOut, MessageCircle, Plus, Search, Send, ShoppingBasket, Sparkles, Trash2, Users, X } from "lucide-react";
 import type { State } from "@/lib/db";
 import type { Action } from "@/lib/actions";
 import type { Ingredient, Meal, Recipe } from "@/lib/schema";
@@ -275,12 +276,10 @@ export default function HouseholdApp() {
         onEdit={meal => setDialog({ kind: "meal", date: meal.date, slot: meal.slot, meal })}
         onCook={meal => setCooking({ meal, step: 0 })}
         onPlan={() => { const date = selectedDay ?? today; setWeek(plusDays(date, -((weekday(date) - data.settings.deliveryDay + 7) % 7))); navigate("week"); }} />}
-      {inOrder && <div className="week-toolbar order-week-toolbar">
-        <div className="week-control">
-          <button className="icon-button" aria-label="Vorige week" disabled={jumboBusy || !!productSend} onClick={() => setWeek(plusDays(week, -7))}><ChevronLeft size={18} /></button>
-          <strong>{dateLabel(week, { day: "numeric", month: "short" })} – {dateLabel(days[6], { day: "numeric", month: "short" })}</strong>
-          <button className="icon-button" aria-label="Volgende week" disabled={jumboBusy || !!productSend} onClick={() => setWeek(plusDays(week, 7))}><ChevronRight size={18} /></button>
-        </div>
+      {inOrder && <div className="order-week-toolbar">
+        <DateNavigator unit="week" disabled={jumboBusy || !!productSend} onPrevious={() => setWeek(plusDays(week, -7))} onNext={() => setWeek(plusDays(week, 7))}>
+          <span className="date-navigator-value"><time dateTime={week}>{dateLabel(week, { day: "numeric", month: "short" })}</time> – <time dateTime={days[6]}>{dateLabel(days[6], { day: "numeric", month: "short" })}</time></span>
+        </DateNavigator>
         <div className="order-week-status">
           {currentWeek ? <span className="pill muted">Deze bezorgweek</span> : <button className="text-button inline" disabled={jumboBusy || !!productSend} onClick={() => setWeek(null)}>Deze bezorgweek</button>}
         </div>
