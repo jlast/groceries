@@ -7,8 +7,35 @@ import { mealSchema } from "./schema";
 import { menuAssessmentSchema, menuDraftsSchema, type MenuDay, type MenuRun } from "./menu-schema";
 import { requestMenuData } from "./menu-ai";
 import { notify } from "./notifications";
+import { dayLabels } from "./locale";
 
 type Source = "manual" | "schedule";
+// Bind explicit weekday requests before asking the model to assess individual dishes.
+function preparationSchedule(preferences: string, dates: string[], today: string) {
+  const names = dayLabels.map(day => day.toLowerCase());
+  const daysIn = (clause: string) => names.flatMap((day, index) =>
+    new RegExp(`\\b${day}s?\\b`, "i").test(clause) ? [index] : []);
+  const noCook = new Set<number>();
+  const prepDays = new Set<number>();
+  for (const clause of preferences.split(/[,;.!?\n]/)) {
+    const noCooking = clause.match(/\b(?:(?:niet|geen)\s+(?:zelf\s+)?koken|geen\s+kookdagen|alleen\s+opwarmen)\b/i);
+    if (noCooking?.index !== undefined) {
+      const before = daysIn(clause.slice(0, noCooking.index));
+      const after = daysIn(clause.slice(noCooking.index + noCooking[0].length));
+      for (const day of before.length ? before : after) noCook.add(day);
+    }
+    const prep = clause.match(/\b(?:voorbereiden|voorkoken|vooruit\s+koken)\b/i);
+    if (prep?.index !== undefined) {
+      const before = daysIn(clause.slice(0, prep.index).split(/\b(?:eten|maaltijden?|avondeten|gerechten)\s+voor\b/i)[0]);
+      const after = daysIn(clause.slice(prep.index + prep[0].length).match(/^\s+op\s+([^.!?;]+)/i)?.[1] ?? "");
+      for (const day of after.length ? after : before) if (!noCook.has(day)) prepDays.add(day);
+    }
+  }
+  return new Map(dates.filter(date => noCook.has(weekday(date))).map(date => [
+    date,
+    dates.findLast(day => day >= today && day < date && !noCook.has(weekday(day)) && (!prepDays.size || prepDays.has(weekday(day)))) ?? null,
+  ]));
+}
 function claim(week: string, source: Source, now: Date): string | null {
   const database = db();
   database.exec("BEGIN IMMEDIATE");
@@ -46,9 +73,13 @@ export async function generateDinnerMenu(week: string, revision: number, source:
     const occupied = state.meals.filter(meal => meal.slot === "dinner" && dates.includes(meal.date));
     const profile = menuProfile(state.settings);
     const proposals = (state.menuProposals ?? []).filter(proposal => proposal.week === week && proposal.profile === profile && !occupied.some(meal => meal.date === proposal.date));
-    const openDates = dates.filter(date => date >= today && !occupied.some(meal => meal.date === date) && !proposals.some(proposal => proposal.date === date));
+    const availableDates = dates.filter(date => date >= today && !occupied.some(meal => meal.date === date) && !proposals.some(proposal => proposal.date === date));
+    const preparation = preparationSchedule(state.settings.preferences, dates, today);
+    const openDates = availableDates.filter(date => preparation.get(date) !== null);
+    const deferredDates = availableDates.filter(date => preparation.get(date) === null);
+    const deferredNote = deferredDates.length ? `Geen beschikbare voorbereidingsdag voor ${deferredDates.join(", ")}.` : "";
     if (!openDates.length) {
-      const message = "Er zijn geen lege komende avonden zonder voorstel in deze bezorgweek.";
+      const message = deferredNote || "Er zijn geen lege komende avonden zonder voorstel in deze bezorgweek.";
       finish("completed", message); return { week, planned: 0, proposed: 0, message };
     }
     const used = new Set(occupied.map(meal => meal.recipeId));
@@ -59,8 +90,8 @@ export async function generateDinnerMenu(week: string, revision: number, source:
       schema: menuAssessmentSchema(refs, openDates), name: "dinner_suitability", signal, revision,
       label: "De geschiktheid van je opgeslagen recepten kon niet worden beoordeeld",
       maxTokens: Math.min(6000, 1000 + candidates.length * 160),
-      instruction: "Assess each saved dinner recipe against the household's eating preferences and exclusions using actual ingredients and tags. For EVERY supplied ref, give suitable true/false for general dietary fit, blockedDates for openDates on which the recipe conflicts with the household's planning preferences, and a concise Dutch reason. Interpret preferences as food requirements and scheduling constraints, including days without cooking and stated prep days. Allow a recipe on a no-cook date only if it can be prepared on a permitted earlier date, no earlier than today, and served with only reheating or simple assembly. Use empty blockedDates when no date is excluded. Do not choose recipe IDs or create recipes. Do not mark an unsuitable recipe suitable just to fill a week.",
-      context: { stage: "assessment", week, today, openDates, people: state.settings.people, preferences: state.settings.preferences, candidates: candidates.map(({ instructions: _, ...recipe }, index) => ({ ...recipe, ref: refs[index] })) },
+      instruction: "Assess each saved dinner recipe against the household's eating preferences and exclusions using actual ingredients and tags. For EVERY supplied ref, give suitable true/false for general dietary fit, blockedDates for openDates on which the recipe conflicts with the household's planning preferences, and a concise Dutch reason. Interpret preferences as food requirements and scheduling constraints, including days without cooking and stated prep days. For a date in prepareAhead, exclude any dish that cannot be fully cooked on the given earlier date and served with reheating or simple assembly only. Use empty blockedDates when no date is excluded. Do not choose recipe IDs or create recipes. Do not mark an unsuitable recipe suitable just to fill a week.",
+      context: { stage: "assessment", week, today, openDates, prepareAhead: Object.fromEntries(preparation), people: state.settings.people, preferences: state.settings.preferences, candidates: candidates.map(({ instructions, ...recipe }, index) => ({ ...recipe, ...(preparation.size ? { preparation: instructions.slice(0, 900) } : {}), ref: refs[index] })) },
     }) : { suitability: {} };
     const lastUsed = (id: string) => state.meals.filter(meal => meal.slot === "dinner" && meal.recipeId === id && meal.date < week).map(meal => meal.date).sort().at(-1) ?? "";
     const eligible = candidates.map((recipe, index) => ({ recipe, assessment: assessment.suitability[refs[index]] }))
@@ -81,9 +112,20 @@ export async function generateDinnerMenu(week: string, revision: number, source:
       if (assignments.size === openDates.length) break;
       assign(item, new Set());
     }
+    if (/\bdubbele\s+porties\b/i.test(state.settings.preferences)) {
+      const reused = new Set<string>();
+      for (const date of openDates) {
+        const prepDate = preparation.get(date);
+        const batch = prepDate ? assignments.get(prepDate) : undefined;
+        if (batch && !reused.has(batch.recipe.id) && !batch.assessment.blockedDates.includes(date)) {
+          assignments.set(date, batch);
+          reused.add(batch.recipe.id);
+        }
+      }
+    }
     const selected = openDates.flatMap(date => {
       const item = assignments.get(date);
-      return item ? [{ date, recipe_id: item.recipe.id, proposal: null, reason: item.assessment.reason }] : [];
+      return item ? [{ date, prepDate: preparation.get(date) ?? undefined, recipe_id: item.recipe.id, proposal: null, reason: item.assessment.reason }] : [];
     });
     const days: MenuDay[] = [...selected];
     const shortageDates = openDates.filter(date => !assignments.has(date));
@@ -95,8 +137,8 @@ export async function generateDinnerMenu(week: string, revision: number, source:
         const drafts = await requestMenuData({
           schema: menuDraftsSchema(draftRefs), name: "dinner_proposals", signal, revision,
           label: "Nieuwe receptvoorstellen konden niet worden samengesteld", maxTokens: Math.min(10000, 1600 * shortageDates.length),
-          instruction: "Create one NEW distinct Dutch dinner proposal for EVERY supplied ref. Respect the household's eating preferences, exclusions and exact people count. Apply scheduling preferences to the specific date for each ref. On a day when the household does not want to cook, propose a dish that can be prepared on a stated earlier prep day, no earlier than today, and only needs reheating or simple assembly on the serving day. Put the suggested prep day and what to do on the serving day in the Dutch reason. If no prep day is feasible, choose a no-cook dinner for that date consistent with all food restrictions. Never reuse existingTitles or pendingTitles or duplicate a title within this response. These are unsaved drafts, not planned meals. Do not return recipe IDs or dates. Keep titles short, use explicit supported ingredient units, capitalize ingredient names, and write 3–5 concise numbered cooking steps. Do not use Jumbo, prices or orders.",
-          context: { stage: "proposals", week, today, openDates: shortageDates, slots: draftRefs.map((ref, index) => ({ ref, date: shortageDates[index] })), people: state.settings.people, preferences: state.settings.preferences, existingTitles },
+          instruction: "Create one NEW distinct Dutch dinner proposal for EVERY supplied ref. Respect the household's eating preferences, exclusions and exact people count. Apply scheduling preferences to the specific date for each ref. On a day when the household does not want to cook, propose a dish that can be prepared on a stated earlier prep day, no earlier than today, and only needs reheating or simple assembly on the serving day. For any slot with prepDate, use that exact preparation day and explain briefly how to serve the prepared dish on the serving day in the Dutch reason. If no prep day is feasible, choose a no-cook dinner for that date consistent with all food restrictions. Never reuse existingTitles or pendingTitles or duplicate a title within this response. These are unsaved drafts, not planned meals. Do not return recipe IDs or dates. Keep titles short, use explicit supported ingredient units, capitalize ingredient names, and write 3–5 concise numbered cooking steps. Do not use Jumbo, prices or orders.",
+          context: { stage: "proposals", week, today, openDates: shortageDates, slots: draftRefs.map((ref, index) => ({ ref, date: shortageDates[index], prepDate: preparation.get(shortageDates[index]) ?? null })), people: state.settings.people, preferences: state.settings.preferences, existingTitles },
           validate: value => {
             const titles = new Set(existingTitles.map(title => title.trim().toLowerCase()));
             for (const ref of draftRefs) {
@@ -107,7 +149,7 @@ export async function generateDinnerMenu(week: string, revision: number, source:
             }
           },
         });
-        for (const [index, ref] of draftRefs.entries()) days.push({ date: shortageDates[index], recipe_id: null, proposal: drafts.proposals[ref].recipe, reason: drafts.proposals[ref].reason });
+        for (const [index, ref] of draftRefs.entries()) days.push({ date: shortageDates[index], prepDate: preparation.get(shortageDates[index]) ?? undefined, recipe_id: null, proposal: drafts.proposals[ref].recipe, reason: drafts.proposals[ref].reason });
       } catch (error) {
         if (error instanceof ConflictError || readState().revision !== revision) throw new ConflictError();
         if (!days.length) throw error;
@@ -124,17 +166,17 @@ export async function generateDinnerMenu(week: string, revision: number, source:
         next.menuProposals = (next.menuProposals ?? []).filter(proposal => !openDates.includes(proposal.date));
         for (const day of days) {
           if (next.meals.some(meal => meal.date === day.date && meal.slot === "dinner")) throw new ConflictError();
-          if (day.recipe_id) next.meals.push({ id: newId(), date: day.date, slot: "dinner", recipeId: day.recipe_id, servings: next.settings.people });
-          else next.menuProposals.push({ id: newId(), week, date: day.date, profile, recipe: formatRecipeContent(day.proposal!), reason: day.reason });
+          if (day.recipe_id) next.meals.push({ id: newId(), date: day.date, slot: "dinner", recipeId: day.recipe_id, servings: next.settings.people, prepDate: day.prepDate });
+          else next.menuProposals.push({ id: newId(), week, date: day.date, prepDate: day.prepDate, profile, recipe: formatRecipeContent(day.proposal!), reason: day.reason });
         }
         next.lastPreparation = { at: finishedAt(), week, source: `menu-${source}` };
       });
       finish(warning ? "failed" : "completed", warning || (days.some(day => day.proposal) ? "Het avondmenu is samengesteld. Nieuwe receptvoorstellen staan klaar om te kiezen." : "Je avondmenu is aangevuld met recepten uit je receptenboek."));
       database.exec("COMMIT");
     } catch (error) { database.exec("ROLLBACK"); throw error; }
-    const overview = days.map(day => `${day.date}: ${day.recipe_id ? candidates.find(recipe => recipe.id === day.recipe_id)!.title : `${day.proposal!.title} (voorstel, nog te kiezen)`}`).join("\n");
+    const overview = [...days].sort((a, b) => a.date.localeCompare(b.date)).map(day => `${day.date}: ${day.recipe_id ? candidates.find(recipe => recipe.id === day.recipe_id)!.title : `${day.proposal!.title} (voorstel, nog te kiezen)`}${day.prepDate ? ` · Voorbereiden op ${day.prepDate}` : ""}`).join("\n");
     if (!warning) notify("menu_ready", week, `${selected.length} avonden ingepland. ${days.length - selected.length} nieuwe receptvoorstellen wachten op je keuze.\n\n${overview}\n\nBestaande maaltijden zijn behouden. Nieuwe voorstellen worden pas opgeslagen en ingepland nadat je ze kiest.`, now);
-    return { week, planned: selected.length, proposed: days.length - selected.length, partial: !!warning, message: warning || `${selected.length} ${selected.length === 1 ? "avond" : "avonden"} ingepland · ${days.length - selected.length} nieuwe receptvoorstellen.` };
+    return { week, planned: selected.length, proposed: days.length - selected.length, partial: !!warning, message: warning || `${selected.length} ${selected.length === 1 ? "avond" : "avonden"} ingepland · ${days.length - selected.length} nieuwe receptvoorstellen.${deferredNote ? ` ${deferredNote}` : ""}` };
   } catch (error) {
     const invalid = error instanceof z.ZodError || error instanceof SyntaxError;
     const message = invalid ? "Het AI-menu bevatte ongeldige receptgegevens. Probeer het opnieuw; er is niets ingepland." : error instanceof Error ? error.message : "Het avondmenu kon niet worden samengesteld.";

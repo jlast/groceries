@@ -41,7 +41,7 @@ test("configure a Thursday delivery week, fill dinners and choose an unsaved rec
     await route.fulfill({ json: {
       ...data, aiConfigured: true, revision: initial.revision + (generated ? 1 : 0) + (accepted ? 1 : 0),
       recipes: accepted ? [...data.recipes, proposalRecipe] : data.recipes,
-      meals: [...data.meals, ...(generated ? [{ id: "planned-menu", date: generatedWeek, slot: "dinner", recipeId: "lemon-pasta", servings: 4 }] : []), ...(accepted ? [{ id: "accepted-menu", date: plusDays(generatedWeek, 1), slot: "dinner", recipeId: proposalRecipe.id, servings: 4 }] : [])],
+      meals: [...data.meals, ...(generated ? [{ id: "planned-menu", date: generatedWeek, slot: "dinner", recipeId: "lemon-pasta", servings: 4, prepDate: plusDays(generatedWeek, -1) }] : []), ...(accepted ? [{ id: "accepted-menu", date: plusDays(generatedWeek, 1), slot: "dinner", recipeId: proposalRecipe.id, servings: 4 }] : [])],
       menuProposals: drafts,
       menuRuns: generated ? [{ week: generatedWeek, status: "completed", started_at: new Date().toISOString(), finished_at: new Date().toISOString(), attempts: 1, lease_until: 0, source: "manual", message: "Menu samengesteld" }] : [],
     } });
@@ -60,6 +60,12 @@ test("configure a Thursday delivery week, fill dinners and choose an unsaved rec
   const menu = page.getByRole("region", { name: "Je avondmenu" });
   await menu.getByRole("button", { name: "Vul lege dagen", exact: true }).click();
   await expect(menu.getByText("1 van de 7 avonden ingepland · 6 receptvoorstellen")).toBeVisible();
+  const preparedMeal = page.getByRole("button", { name: /Avondeten: Pasta met citroen en spinazie/ }).first();
+  await expect(preparedMeal).toContainText("Opwarmen · maak woensdag");
+  await preparedMeal.click();
+  const mealDialog = page.getByRole("dialog");
+  await expect(mealDialog.getByLabel("Voorbereiden op", { exact: false })).toHaveValue(plusDays(generatedWeek, -1));
+  await mealDialog.getByRole("button", { name: "Venster sluiten" }).click();
   await expect(menu.getByRole("heading", { name: proposalRecipe.title })).toBeVisible();
   await page.getByRole("button", { name: "Boodschappenlijst" }).first().click();
   await expect(page.locator(".shopping-items").getByText("Pompoen", { exact: true })).toHaveCount(0);

@@ -133,7 +133,41 @@ test("saved recipes respect planning days and proposals cover dates without a co
   const result = await generateDinnerMenu(week, readState().revision, "manual", now);
   assert.equal(result.planned, 1);
   assert.equal(readState().meals[0].date, dates[5]);
-  assert.ok(readState().menuProposals?.some(proposal => proposal.date === dates[6]));
+  assert.equal(readState().meals[0].prepDate, dates[4]);
+  const proposal = readState().menuProposals?.find(proposal => proposal.date === dates[6]);
+  assert.equal(proposal?.prepDate, dates[4]);
+  applyAction(readState().revision, { type: "acceptMenuProposal", id: proposal!.id });
+  assert.equal(readState().meals.find(meal => meal.date === dates[6])?.prepDate, dates[4]);
+});
+test("literal Tuesday and Wednesday instructions create visible Monday prep dates", async () => {
+  const preferences = "Menu planning:\nDinsdags en Woensdags wil ik niet koken, dus ik wil zondag en of maandag eten voor Dinsdag en Woensdag voorbereiden en in de koelkast doen om makkelijk op te warmen. Dit mogen dubbele porties zijn of zeer eenvoudige variaties.";
+  updateState(readState().revision, state => {
+    state.settings.preferences = preferences;
+    state.recipes = Array.from({ length: 8 }, (_, index) => recipe(`batch-${index}`));
+  });
+  const monday = dates[4], tuesday = dates[5], wednesday = dates[6];
+  mockModel((context, body) => {
+    const input = JSON.parse(body.messages[1].content);
+    assert.deepEqual(input.prepareAhead, { [tuesday]: monday, [wednesday]: monday });
+    return assessmentOutput(context);
+  });
+  const result = await generateDinnerMenu(week, readState().revision, "manual", now);
+  assert.equal(result.planned, 7);
+  const meals = readState().meals;
+  assert.equal(meals.find(meal => meal.date === tuesday)?.recipeId, meals.find(meal => meal.date === monday)?.recipeId);
+  assert.notEqual(meals.find(meal => meal.date === wednesday)?.recipeId, meals.find(meal => meal.date === monday)?.recipeId);
+  assert.deepEqual(readState().meals.filter(meal => meal.prepDate).map(meal => [meal.date, meal.prepDate]), [
+    [tuesday, monday], [wednesday, monday],
+  ]);
+});
+test("no-cook evenings stay empty if their allowed preparation day is already past", async () => {
+  updateState(readState().revision, state => { state.settings.preferences = "Dinsdag en woensdag niet koken. Voorbereiden op zondag of maandag."; });
+  const tuesday = dates[5], wednesday = dates[6];
+  const count = mockModel();
+  const result = await generateDinnerMenu(week, readState().revision, "manual", new Date(`${tuesday}T18:00:00Z`));
+  assert.equal(count(), 0);
+  assert.equal(result.planned, 0);
+  assert.match(result.message, new RegExp(`${tuesday}.*${wednesday}`));
 });
 test("repeated generation preserves pending proposals without another AI request", async () => {
   const count = mockModel(context => output(context, ["linzen"]));

@@ -41,6 +41,7 @@ export function applyAction(revision: number, rawAction: unknown) {
       }
       case "meal": {
         if (!state.recipes.some(r => r.id === action.meal.recipeId)) throw new Error("Kies een bestaand recept.");
+        if (action.meal.prepDate && action.meal.prepDate >= action.meal.date) throw new Error("Kies een voorbereidingsdatum vóór de maaltijd.");
         const meal = { ...action.meal, id: action.meal.id || newId() };
         state.meals = [...state.meals.filter(m => m.id !== meal.id && !(m.date === meal.date && m.slot === meal.slot)), meal]; break;
       }
@@ -58,9 +59,10 @@ export function applyAction(revision: number, rawAction: unknown) {
         if (proposal.date < localDateTime(new Date(), state.settings.timezone).date) throw new Error("Dit voorstel is voor een voorbije dag. Maak een menu voor een komende bezorgweek.");
         if (proposal.profile !== menuProfile(state.settings)) throw new Error("Je voorkeuren of porties zijn gewijzigd. Maak nieuwe voorstellen voor deze bezorgweek.");
         if (state.meals.some(meal => meal.date === proposal.date && meal.slot === "dinner")) throw new Error("Deze avond is inmiddels ingevuld. Vernieuw de pagina.");
+        if (proposal.prepDate && proposal.prepDate < localDateTime(new Date(), state.settings.timezone).date) throw new Error("De voorbereidingsdag is voorbij. Laat voor deze avond een nieuw voorstel maken.");
         const recipe = { ...proposal.recipe, id: newId() };
         state.recipes.push(recipe);
-        state.meals.push({ id: newId(), date: proposal.date, slot: "dinner", recipeId: recipe.id, servings: state.settings.people });
+        state.meals.push({ id: newId(), date: proposal.date, slot: "dinner", recipeId: recipe.id, servings: state.settings.people, prepDate: proposal.prepDate });
         state.menuProposals = state.menuProposals!.filter(item => item.id !== action.id);
         break;
       }

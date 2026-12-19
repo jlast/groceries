@@ -44,9 +44,11 @@ export const settingsSchema = z.object({
   menuAutomationEnabled: z.boolean().default(false),
   essentials: z.array(ingredientSchema).max(100),
 });
+const calendarDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v => !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().slice(0, 10) === v, "Ongeldige datum");
 export const mealSchema = z.object({
   id: z.string().optional(),
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v => !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().slice(0, 10) === v, "Ongeldige datum"),
+  date: calendarDateSchema,
+  prepDate: calendarDateSchema.optional(),
   slot: z.enum(["breakfast", "lunch", "dinner", "snack"]),
   recipeId: z.string().min(1),
   servings: z.number().int().min(1).max(50),

@@ -23,5 +23,5 @@ export function dueDeliveryWeek(now: Date, settings: Settings): { week: string; 
   return week > local.date ? { week, preparationDate } : null;
 }
 export function menuProfile(settings: Settings) {
-  return JSON.stringify([settings.preferences, settings.people, settings.deliveryDay, settings.timezone]);
+  return JSON.stringify([2, settings.preferences, settings.people, settings.deliveryDay, settings.timezone]);
 }
