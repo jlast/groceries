@@ -50,7 +50,22 @@ test("nearby menu and list events are combined, respecting each member's categor
   assert.equal(sent.length, 2);
   const first = sent.find(mail => mail.to === "one@example.com")!;
   assert.match(first.subject, /weekmenu en Jumbo/); assert.match(first.text, /Menu klaar/); assert.match(first.text, /Melk gecontroleerd/);
+  assert.match(first.html, /Bekijk je weekmenu/);
+  assert.match(first.html, /Bekijk je boodschappen/);
+  assert.match(first.html, /tab=week&amp;week=2027-01-07/);
+  assert.ok(first.html.includes(first.unsubscribeUrl));
   assert.doesNotMatch(sent.find(mail => mail.to === "two@example.com")!.text, /Melk gecontroleerd/);
+});
+test("HTML mail groups menu days and escapes household and model text", async () => {
+  subscribe();
+  queueNotification("menu_ready", week, "2027-01-07: <img src=x onerror=alert(1)> & tomaat", now);
+  const sent: Mail[] = [];
+  await deliverNotifications(later(3), async mail => { sent.push(mail); });
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].html, /<strong>donderdag 7 januari<\/strong>/);
+  assert.match(sent[0].html, /&lt;img src=x onerror=alert\(1\)&gt; &amp; tomaat/);
+  assert.doesNotMatch(sent[0].html, /<img/);
+  assert.match(sent[0].text, /<img src=x/);
 });
 test("all five event kinds respect category opt-outs and successful list sync cancels pending attention", async () => {
   subscribe();

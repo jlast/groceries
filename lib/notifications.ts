@@ -2,11 +2,12 @@ import { randomBytes } from "node:crypto";
 import { db, newId, readState } from "./db";
 import { localDateTime, nextDeliveryDate } from "./delivery";
 import { plusDays } from "./planning";
+import { renderNotificationEmail } from "./notification-email";
 import { defaultNotificationPreferences, notificationLabels, notificationPreferencesSchema, type NotificationKind, type NotificationPreferences } from "./notification-schema";
 
 type PreferenceRow = { member_id: string; data: string; token: string };
 type Delivery = { id: number; event_id: string; member_id: string; token: string; attempts: number; kind: NotificationKind; week: string; body: string };
-export type NotificationMail = { to: string; subject: string; text: string; unsubscribeUrl: string };
+export type NotificationMail = { to: string; subject: string; text: string; html: string; unsubscribeUrl: string };
 
 export function emailConfigured() {
   try {
@@ -83,14 +84,22 @@ export function queueOrderReminders(now = new Date()) {
 export function composeNotificationMail(rows: Pick<Delivery, "kind" | "week" | "body">[], prefs: NotificationPreferences, token: string): NotificationMail {
   const base = new URL(process.env.APP_URL!).origin;
   const unsubscribeUrl = `${base}/email/unsubscribe?token=${encodeURIComponent(token)}`;
-  const combined = rows.length > 1;
-  const subject = combined ? "Je weekmenu en Jumbo-boodschappenlijst staan klaar" : notificationLabels[rows[0].kind];
+  const subject = rows.length > 1 ? "Je weekmenu en Jumbo-mandje staan klaar" : notificationLabels[rows[0].kind];
   const sections = rows.map(row => {
     const tab = row.kind === "menu_ready" || row.kind === "preparation_failed" ? "week" : "shopping";
-    return `${notificationLabels[row.kind]}\nBezorgweek vanaf ${row.week}\n\n${row.body}\n\nBekijk in Weektable: ${base}/?tab=${tab}&week=${row.week}`;
+    return {
+      title: notificationLabels[row.kind], week: row.week, body: row.body,
+      url: `${base}/?tab=${tab}&week=${encodeURIComponent(row.week)}`,
+      action: tab === "week" ? "Bekijk je weekmenu" : "Bekijk je boodschappen",
+    };
   });
-  return { to: prefs.email, subject: `Weektable · ${subject}`, unsubscribeUrl,
-    text: `${sections.join("\n\n———\n\n")}\n\nJe ontvangt deze mail omdat je persoonlijke Weektable-meldingen aanstaan.\nVoorkeuren wijzigen: ${base}/?tab=household\nAlle e-mailmeldingen afmelden, zonder inloggen: ${unsubscribeUrl}` };
+  const preferencesUrl = `${base}/?tab=household`;
+  const text = sections.map(section => `${section.title}\nBezorgweek vanaf ${section.week}\n\n${section.body}\n\nBekijk in Weektable: ${section.url}`).join("\n\n———\n\n");
+  return {
+    to: prefs.email, subject: `Weektable · ${subject}`, unsubscribeUrl,
+    text: `${text}\n\nJe ontvangt deze mail omdat je persoonlijke Weektable-meldingen aanstaan.\nVoorkeuren wijzigen: ${preferencesUrl}\nAlle e-mailmeldingen afmelden, zonder inloggen: ${unsubscribeUrl}`,
+    html: renderNotificationEmail(subject, sections, preferencesUrl, unsubscribeUrl),
+  };
 }
 export async function sendNotificationMail(mail: NotificationMail) {
   const { SESv2Client, SendEmailCommand } = await import("@aws-sdk/client-sesv2");
@@ -99,7 +108,7 @@ export async function sendNotificationMail(mail: NotificationMail) {
     await client.send(new SendEmailCommand({
       FromEmailAddress: process.env.EMAIL_FROM,
       Destination: { ToAddresses: [mail.to] },
-      Content: { Simple: { Subject: { Data: mail.subject, Charset: "UTF-8" }, Body: { Text: { Data: mail.text, Charset: "UTF-8" } },
+      Content: { Simple: { Subject: { Data: mail.subject, Charset: "UTF-8" }, Body: { Text: { Data: mail.text, Charset: "UTF-8" }, Html: { Data: mail.html, Charset: "UTF-8" } },
         Headers: [{ Name: "List-Unsubscribe", Value: `<${mail.unsubscribeUrl}>` }, { Name: "List-Unsubscribe-Post", Value: "List-Unsubscribe=One-Click" }] } },
     }), { abortSignal: AbortSignal.timeout(15000) });
   } finally { client.destroy(); }
