@@ -29,7 +29,12 @@ function normalizeAiRecipe(value: unknown): unknown {
 }
 
 const ingredientJson = { type: "object", properties: { name: { type: "string" }, amount: { type: "number" }, unit: { type: "string", enum: ["g", "kg", "ml", "l", "pcs", "tsp", "tbsp"] } }, required: ["name", "amount", "unit"], additionalProperties: false };
-const recipeJson = { type: "object", properties: { title: { type: "string", description: "Short dish name, ideally 2–5 words." }, meal: { type: "string", enum: ["breakfast", "lunch", "dinner", "snack"] }, servings: { type: "integer" }, minutes: { type: "integer" }, ingredients: { type: "array", items: ingredientJson }, instructions: { type: "string", description: "Numbered cooking steps, one step per line." }, tags: { type: "array", items: { type: "string" } } }, required: ["title", "meal", "servings", "minutes", "ingredients", "instructions", "tags"], additionalProperties: false };
+const recipeIngredientJson = {
+  ...ingredientJson,
+  properties: { ...ingredientJson.properties, inStock: { type: ["boolean", "null"], description: "True only if the user says this ingredient is already in stock or should stay off the shopping list. False if the user explicitly says it needs buying. Null if unspecified or unchanged." } },
+  required: [...ingredientJson.required, "inStock"],
+};
+const recipeJson = { type: "object", properties: { title: { type: "string", description: "Short dish name, ideally 2–5 words." }, meal: { type: "string", enum: ["breakfast", "lunch", "dinner", "snack"] }, servings: { type: "integer" }, minutes: { type: "integer" }, ingredients: { type: "array", items: recipeIngredientJson }, instructions: { type: "string", description: "Numbered cooking steps, one step per line." }, tags: { type: "array", items: { type: "string" } } }, required: ["title", "meal", "servings", "minutes", "ingredients", "instructions", "tags"], additionalProperties: false };
 const recipeFields = recipeSchema.omit({ id: true, source: true });
 const recipeTargetJson = { type: "string", description: "Existing recipe ID from the household context." };
 const recipePatchJson = {
@@ -163,7 +168,7 @@ export async function chat(memberId: string, text: string, week: string, revisio
         const patch = Object.fromEntries(Object.entries(changes).filter(([, value]) => value !== null));
         if (!Object.keys(patch).length) throw new Error("Geef aan wat je aan het recept wilt wijzigen.");
         const existing = next.recipes[index];
-        const fields = formatRecipeContent(recipeFields.parse(normalizeAiRecipe({ ...existing, ...patch })));
+        const fields = formatRecipeContent(recipeFields.parse(normalizeAiRecipe({ ...existing, ...patch })), existing.ingredients);
         next.recipes[index] = {
           ...existing,
           ...Object.fromEntries(Object.keys(patch).map(key => [key, fields[key as keyof typeof fields]])),

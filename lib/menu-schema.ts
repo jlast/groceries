@@ -1,7 +1,11 @@
 import { z } from "zod";
-import { mealSchema, recipeSchema } from "./schema";
+import { ingredientSchema, mealSchema, recipeSchema } from "./schema";
 
-export const proposalRecipeSchema = recipeSchema.omit({ id: true, source: true }).extend({ meal: z.enum(["dinner"]), tags: recipeSchema.shape.tags.unwrap() });
+export const proposalRecipeSchema = recipeSchema.omit({ id: true, source: true }).extend({
+  meal: z.enum(["dinner"]),
+  ingredients: z.array(ingredientSchema).min(1).max(80),
+  tags: recipeSchema.shape.tags.unwrap(),
+});
 export const menuProposalSchema = z.object({
   id: z.string(), week: mealSchema.shape.date, date: mealSchema.shape.date, prepDate: mealSchema.shape.prepDate, profile: z.string(),
   recipe: proposalRecipeSchema, reason: z.string().max(800),

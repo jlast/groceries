@@ -18,7 +18,10 @@ export function shoppingForWeek(meals: Meal[], recipes: Recipe[], essentials: Se
   };
   for (const meal of meals) {
     const recipe = recipes.find(r => r.id === meal.recipeId);
-    if (recipe) for (const item of recipe.ingredients) add(item, meal.servings / recipe.servings, recipe.title);
+    if (!recipe) continue;
+    for (const item of recipe.ingredients) {
+      if (!item.inStock) add(item, meal.servings / recipe.servings, recipe.title);
+    }
   }
   for (const item of essentials) add(item, 1, "Vaste weekboodschap");
   for (const item of pantry) {

@@ -85,15 +85,16 @@ test("AI saves a Dutch lentil soup recipe with canonical units and requests stri
         { name: "Bouillon", amount: 1200, unit: "ml" },
         { name: "Ui", amount: 1, unit: "stuks" },
         { name: "Olijfolie", amount: 2, unit: "el" },
-        { name: "Komijn", amount: 1, unit: " TL " },
+        { name: "Komijn", amount: 1, unit: " TL ", inStock: true },
       ], instructions: "Fruit de ui, voeg de overige ingrediënten toe en laat de soep gaar koken.", tags: ["Snel"],
     }) } }] } }] });
   };
-  const result = await chat("test-member", "Maak een snel recept voor linzensoep voor vier personen.", "2026-12-14", before.revision);
+  const result = await chat("test-member", "Maak een snel recept voor linzensoep voor vier personen. Komijn heb ik standaard in huis.", "2026-12-14", before.revision);
   assert.ok(result.changed);
   const recipe = readState().recipes.find(r => r.title === "Snelle linzensoep")!;
   assert.equal(recipe.servings, 4);
   assert.deepEqual(recipe.ingredients.map(i => [i.amount, i.unit]), [[300, "g"], [1200, "ml"], [1, "pcs"], [2, "tbsp"], [1, "tsp"]]);
+  assert.equal(recipe.ingredients.find(ingredient => ingredient.name === "Komijn")?.inStock, true);
 });
 test("AI shopping additions also accept Dutch unit names", async () => {
   const before = readState();

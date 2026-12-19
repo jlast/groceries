@@ -37,7 +37,7 @@ export function applyAction(revision: number, rawAction: unknown) {
       case "essentials": state.settings.essentials = action.items; break;
       case "recipe": {
         const existing = state.recipes.find(r => r.id === action.recipe.id);
-        const recipe = { ...formatRecipeContent(action.recipe), source: action.recipe.source ?? existing?.source, id: action.recipe.id || newId() };
+        const recipe = { ...formatRecipeContent(action.recipe, existing?.ingredients), source: action.recipe.source ?? existing?.source, id: action.recipe.id || newId() };
         if (action.recipe.id && !state.recipes.some(r => r.id === recipe.id)) throw new Error("Dit recept bestaat niet meer.");
         state.recipes = [...state.recipes.filter(r => r.id !== recipe.id), recipe]; break;
       }

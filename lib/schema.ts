@@ -19,13 +19,14 @@ export const ingredientSchema = z.object({
   amount: z.number().positive().max(100000),
   unit: z.enum(["g", "kg", "ml", "l", "pcs", "tsp", "tbsp"]),
 });
+const recipeIngredientSchema = ingredientSchema.extend({ inStock: z.boolean().nullable().optional() });
 export const recipeSchema = z.object({
   id: z.string().optional(),
   title: z.string().trim().min(1).max(120),
   meal: z.enum(["breakfast", "lunch", "dinner", "snack"]),
   servings: z.number().int().min(1).max(50),
   minutes: z.number().int().min(1).max(1440),
-  ingredients: z.array(ingredientSchema).min(1).max(80),
+  ingredients: z.array(recipeIngredientSchema).min(1).max(80),
   instructions: z.string().trim().min(1).max(12000),
   tags: z.array(z.string().max(40)).max(12).default([]),
   source: z.object({ type: z.literal("jumbo-list"), id: z.string().min(1).max(200), title: z.string().max(200) }).optional(),
@@ -54,16 +55,23 @@ export const mealSchema = z.object({
   servings: z.number().int().min(1).max(50),
 });
 export type Ingredient = z.infer<typeof ingredientSchema>;
+export type RecipeIngredient = z.infer<typeof recipeIngredientSchema>;
 export type Recipe = z.infer<typeof recipeSchema> & { id: string };
 export type Settings = z.infer<typeof settingsSchema>;
 export type Meal = z.infer<typeof mealSchema> & { id: string };
 export type ShoppingItem = Ingredient & { id: string; sources: string[]; completed: boolean; manual: boolean };
 export type PantryItem = Ingredient & { id: string };
 
-export function formatRecipeContent<T extends Pick<Recipe, "ingredients" | "instructions">>(recipe: T): T {
+export function formatRecipeContent<T extends Pick<Recipe, "ingredients" | "instructions">>(recipe: T, previousIngredients: RecipeIngredient[] = []): T {
+  const nameKey = (name: string) => name.trim().replace(/\s+/g, " ").toLocaleLowerCase("nl-NL");
+  const previouslyInStock = new Set(previousIngredients.filter(item => item.inStock).map(item => nameKey(item.name)));
   return {
     ...recipe,
-    ingredients: recipe.ingredients.map(item => ({ ...item, name: capitalizeIngredient(item.name) })),
+    ingredients: recipe.ingredients.map(({ inStock, ...item }) => ({
+      ...item,
+      name: capitalizeIngredient(item.name),
+      ...((inStock ?? previouslyInStock.has(nameKey(item.name))) ? { inStock: true } : {}),
+    })),
     instructions: numberRecipeSteps(recipe.instructions),
   };
 }

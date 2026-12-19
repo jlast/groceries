@@ -43,6 +43,10 @@ test("household can join, plan meals, edit recipes, manage shopping and use the 
   await page.getByRole("button", { name: "Nieuw recept", exact: true }).click();
   await page.getByLabel("Naam van het recept").fill("Test tomato toast with roasted tomatoes, creamy cheese, fresh herbs and crispy buttered sourdough");
   await page.getByLabel("Ingrediënt 1", { exact: true }).fill("tomatoes");
+  await page.getByRole("button", { name: "Ingrediënt toevoegen", exact: true }).click();
+  await page.getByLabel("Ingrediënt 2", { exact: true }).fill("Oregano");
+  await page.getByLabel("Eenheid 2", { exact: true }).selectOption("tsp");
+  await page.getByRole("checkbox", { name: "Standaard in huis: Oregano", exact: true }).check();
   await page.getByLabel("Bereiding", { exact: true }).fill("Slice tomatoes and serve on toast.");
   await page.getByRole("button", { name: "Recept opslaan", exact: true }).click();
   await expect(page.getByRole("button", { name: "Test tomato toast with roasted tomatoes, creamy cheese, fresh herbs and crispy buttered sourdough", exact: true })).toBeVisible();
@@ -63,7 +67,16 @@ test("household can join, plan meals, edit recipes, manage shopping and use the 
   expect(desktopPosition.bottom).toBeLessThanOrEqual(desktopPosition.height);
   expect(desktopPosition.scroll).toBe(0);
   expect(desktopPosition.pageScroll).toBe(scrolledPosition);
+  await expect(desktopDialog.getByRole("checkbox", { name: "Standaard in huis: Oregano", exact: true })).toBeChecked();
+  await expect(desktopDialog.getByLabel("Hoeveelheid 2", { exact: true })).toHaveValue("1");
   await desktopDialog.getByRole("button", { name: "Venster sluiten" }).click();
+  await desktopRecipe.locator("xpath=ancestor::article").getByRole("button", { name: "Inplannen", exact: true }).click();
+  await page.getByRole("dialog").getByRole("combobox", { name: "Maaltijd", exact: true }).selectOption("lunch");
+  await page.getByRole("button", { name: "Aan onze week toevoegen", exact: true }).click();
+  await page.getByRole("button", { name: "Bestelling", exact: true }).first().click();
+  await page.getByRole("button", { name: /^Boodschappenlijst/ }).click();
+  await expect(page.getByRole("button", { name: "Tomatoes afvinken", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Oregano afvinken", exact: true })).toHaveCount(0);
   await page.reload();
   await page.getByRole("button", { name: "Instellingen", exact: true }).first().click();
   await expect(page.getByText("Altijd op de lijst", { exact: true })).toHaveCount(0);

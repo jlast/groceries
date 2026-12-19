@@ -250,3 +250,5 @@ body:has(.assistant-modal[open], .cooking-modal[open]) { overflow: hidden; }
 @media (max-width: 360px) {
   .recipe-body { padding-inline: 9px; }
 }
+
+.ingredient-row .ingredient-stock { grid-column: 1 / -1; display: inline-flex; align-items: center; justify-self: start; gap: 8px; min-height: 36px; }
