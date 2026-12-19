@@ -9,7 +9,7 @@ export const units = ["g", "kg", "ml", "l", "pcs", "tsp", "tbsp"] as const;
 export function IngredientRows({ value, onChange, recipe = false }: { value: RecipeIngredient[]; onChange: (value: RecipeIngredient[]) => void; recipe?: boolean }) {
   const updateIngredient = (index: number, patch: Partial<RecipeIngredient>) => onChange(value.map((item, i) => i === index ? { ...item, ...patch } : item));
   return <div className="ingredient-rows">
-    {value.map((item, index) => <div className="ingredient-row" key={index}>
+    {value.map((item, index) => <div className={recipe ? "ingredient-row recipe-ingredient-row" : "ingredient-row"} key={index} role={recipe ? "group" : undefined} aria-label={recipe ? item.name || `Nieuw ingrediënt ${index + 1}` : undefined}>
       <input aria-label={`Ingrediënt ${index + 1}`} placeholder="Ingrediënt" value={item.name} required maxLength={120} onChange={event => updateIngredient(index, { name: event.target.value })} />
       <input aria-label={`Hoeveelheid ${index + 1}`} type="number" step="any" min="0.01" max="100000" required value={item.amount || ""} onChange={event => updateIngredient(index, { amount: Number(event.target.value) })} />
       <select aria-label={`Eenheid ${index + 1}`} value={item.unit} onChange={event => updateIngredient(index, { unit: event.target.value as Ingredient["unit"] })}>{units.map(unit => <option key={unit} value={unit}>{unitLabels[unit]}</option>)}</select>

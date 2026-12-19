@@ -155,6 +155,19 @@ test("household can join, plan meals, edit recipes, manage shopping and use the 
   }))).toEqual({ top: 12, scroll: 0 });
   await expect(recipeDialog.getByRole("textbox", { name: "Bereiding", exact: true })).toHaveValue("1. Slice tomatoes and serve on toast.");
   await expect(recipeDialog.getByLabel("Ingrediënt 1", { exact: true })).toHaveValue("Tomatoes");
+  const oregano = recipeDialog.getByRole("group", { name: "Oregano", exact: true });
+  const oreganoStock = oregano.getByRole("checkbox", { name: "Standaard in huis: Oregano", exact: true });
+  await expect(oreganoStock).toBeChecked();
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const row = (await oregano.boundingBox())!;
+    const checkbox = (await oreganoStock.boundingBox())!;
+    const amount = (await oregano.getByLabel("Hoeveelheid 2", { exact: true }).boundingBox())!;
+    const label = (await oregano.locator("label").boundingBox())!;
+    expect(Math.abs(checkbox.y + checkbox.height / 2 - amount.y - amount.height / 2)).toBeLessThan(2);
+    expect(label.x + label.width).toBeLessThanOrEqual(row.x + row.width);
+    await expect(oregano).toHaveCSS("border-top-width", "1px");
+  }
   await recipeDialog.getByRole("button", { name: "Venster sluiten" }).click();
   const recipeOptions = page.getByRole("button", { name: "Meer opties voor Pasta met citroen en spinazie", exact: true });
   await recipeOptions.click();

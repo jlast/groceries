@@ -251,4 +251,19 @@ body:has(.assistant-modal[open], .cooking-modal[open]) { overflow: hidden; }
   .recipe-body { padding-inline: 9px; }
 }
 
-.ingredient-row .ingredient-stock { grid-column: 1 / -1; display: inline-flex; align-items: center; justify-self: start; gap: 8px; min-height: 36px; }
+.ingredient-row.recipe-ingredient-row {
+  grid-template-columns: clamp(52px, 17%, 74px) clamp(58px, 18%, 78px) minmax(0, 1fr) 44px;
+  grid-template-areas: "name name name remove" "amount unit stock stock";
+  gap: 4px 6px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: #fff;
+}
+.recipe-ingredient-row > input:first-child { grid-area: name; }
+.recipe-ingredient-row > input[type="number"] { grid-area: amount; }
+.recipe-ingredient-row > select { grid-area: unit; }
+.recipe-ingredient-row > :is(input, select) { min-width: 0; min-height: 44px; font-size: 16px; }
+.recipe-ingredient-row > .icon-button { grid-area: remove; width: 44px; height: 44px; }
+.recipe-ingredient-row .ingredient-stock { grid-area: stock; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin: 0; padding-inline: 3px; }
+.recipe-ingredient-row .ingredient-stock input { flex: none; }
