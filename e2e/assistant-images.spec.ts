@@ -15,7 +15,31 @@ test("recipe images are requested asynchronously and shown after polling", async
   await page.route("**/api/recipes/lemon-pasta/image", async route => { requested = true; expect(route.request().postDataJSON().regenerate).toBe(false); await route.fulfill({ status: 202, json: { status: "running" } }); });
   await page.route(`**/api/recipe-images/${imageId}`, route => route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#d5e0c8"/></svg>' }));
   await page.goto("/"); await page.getByRole("button", { name: "Recepten", exact: true }).first().click();
-  await page.getByRole("button", { name: "AI-afbeelding maken voor Pasta met citroen en spinazie", exact: true }).click();
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const firstRow = await page.locator(".recipe-card").evaluateAll(cards => cards.slice(0, 2).map(card => {
+      const row = card.querySelector(".recipe-actions")!.getBoundingClientRect();
+      const [plan, more] = card.querySelectorAll(".recipe-actions button");
+      const planBounds = plan.getBoundingClientRect();
+      const moreBounds = more.getBoundingClientRect();
+      return {
+        top: row.top,
+        fits: planBounds.left >= row.left && planBounds.right <= moreBounds.left && moreBounds.right <= row.right + 1,
+        touchTargets: planBounds.width >= 44 && moreBounds.width >= 44 && planBounds.height >= 44 && moreBounds.height >= 44,
+        labelFits: plan.scrollWidth <= plan.clientWidth,
+      };
+    }));
+    expect(firstRow).toHaveLength(2);
+    expect(firstRow.every(row => row.fits && row.touchTargets && row.labelFits)).toBe(true);
+    expect(Math.abs(firstRow[0].top - firstRow[1].top)).toBeLessThan(1);
+  }
+  const card = page.locator(".recipe-card").filter({ has: page.getByRole("button", { name: "Meer opties voor Pasta met citroen en spinazie", exact: true }) });
+  await card.getByRole("button", { name: "Inplannen", exact: true }).click();
+  const meal = page.getByRole("dialog", { name: "Maaltijd plannen" });
+  await expect(meal.getByLabel("Uit je receptenboek")).toHaveValue("lemon-pasta");
+  await meal.getByRole("button", { name: "Venster sluiten" }).click();
+  await card.getByRole("button", { name: "Meer opties voor Pasta met citroen en spinazie", exact: true }).click();
+  await page.getByRole("dialog", { name: "Receptopties" }).getByRole("button", { name: "Maak AI-afbeelding", exact: true }).click();
   const image = page.getByRole("img", { name: "Pasta met citroen en spinazie", exact: true });
   await expect(image).toBeVisible(); await expect.poll(() => image.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
   await page.setViewportSize({ width: 390, height: 844 });

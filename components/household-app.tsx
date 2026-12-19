@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { HouseholdInvite } from "./household-invite";
 import { DayView, type CookingMeal } from "./day-view";
 import { CookingView } from "./cooking-view";
-import { ArrowDown, ArrowRight, BookOpen, CalendarDays, Check, CheckCheck, ChevronLeft, ChevronRight, CircleHelp, Clock3, ExternalLink, Leaf, LoaderCircle, LogOut, MessageCircle, Plus, Search, Send, ShoppingBasket, Sparkles, Trash2, Users, X } from "lucide-react";
+import { ArrowDown, ArrowRight, BookOpen, CalendarDays, Check, CheckCheck, ChevronLeft, ChevronRight, CircleHelp, Clock3, Ellipsis, ExternalLink, Leaf, LoaderCircle, LogOut, MessageCircle, Plus, Search, Send, ShoppingBasket, Sparkles, Trash2, Users, X } from "lucide-react";
 import type { State } from "@/lib/db";
 import type { Action } from "@/lib/actions";
 import type { Ingredient, Meal, Recipe } from "@/lib/schema";
@@ -26,7 +26,7 @@ type Tab = "today" | "week" | "recipes" | "shopping" | "household";
 type AppState = State & { revision: number; member: { id: string; name: string }; members: { id: string; name: string }[]; messages: { id: number; role: string; content: string }[]; aiConfigured: boolean; aiModel: string; usage: { input: number; output: number }; aiLimits: { input: number; output: number }; menuRuns?: MenuRun[]; recipeImages?: Record<string, RecipeImage>; imageUsage?: { count: number; limit: number } };
 type JumboStatus = { connected: boolean; configured: boolean; tools: string[] };
 type JumboOperation = { operation: "basket" | "list" } | { operation: "search"; query: string } | { operation: "syncBasket"; week: string; revision: number };
-type Dialog = { kind: "recipe"; recipe?: Recipe } | { kind: "meal"; date: string; slot: Meal["slot"]; meal?: Meal } | { kind: "item"; pantry: boolean } | null;
+type Dialog = { kind: "recipe"; recipe?: Recipe } | { kind: "recipeActions"; recipe: Recipe } | { kind: "meal"; date: string; slot: Meal["slot"]; meal?: Meal } | { kind: "item"; pantry: boolean } | null;
 const slots = ["breakfast", "lunch", "dinner", "snack"] as const;
 const slotIcons = { breakfast: "☀", lunch: "◐", dinner: "☾", snack: "✳" };
 const foodIcons: Record<string, string> = { breakfast: "🥣", lunch: "🥙", dinner: "🍋", snack: "🍎" };
@@ -311,16 +311,13 @@ export default function HouseholdApp() {
         <div className="recipe-grid">{filteredRecipes.map((recipe, i) => <article className="recipe-card" key={recipe.id}>
           <button className={`recipe-art art-${i % 4} ${data.recipeImages?.[recipe.id]?.image_id ? "has-image" : ""}`} aria-label={`${recipe.title} bewerken`} onClick={() => setDialog({ kind: "recipe", recipe })}>{data.recipeImages?.[recipe.id]?.image_id ? <img className="recipe-generated-image" src={`/api/recipe-images/${data.recipeImages[recipe.id].image_id}`} alt={recipe.title} loading="lazy" /> : <><span>{foodIcons[recipe.meal]}</span><span className="art-scribble">gemaakt voor<br /><em>jouw tafel</em></span></>}<span className="recipe-category">{mealLabels[recipe.meal]}</span></button>
           <div className="recipe-body"><div className="recipe-meta"><Clock3 size={13} />{recipe.minutes} min<span>·</span><Users size={13} />{recipe.servings} porties</div><button className="recipe-title" onClick={() => setDialog({ kind: "recipe", recipe })}>{recipe.title}</button><div className="recipe-tags">{recipe.source?.type === "jumbo-list" && <span title={`Geïmporteerd uit Jumbo-lijstje: ${recipe.source.title}`}>Jumbo-lijstje</span>}{recipe.tags.slice(0, 2).map(t => <span key={t}>{t}</span>)}</div>
-            <div className="recipe-actions"><button className="text-button inline" onClick={() => setDialog({ kind: "meal", date: week, slot: recipe.meal, meal: { id: "", date: week, slot: recipe.meal, recipeId: recipe.id, servings: data.settings.people } })}><Plus size={14} />Inplannen</button><button className="icon-button" aria-label={`${recipe.title} verwijderen`} disabled={busy} onClick={() => { if (data.meals.some(meal => meal.recipeId === recipe.id)) {
-              setError("");
-              setBlockedRecipeId(recipe.id);
-              requestAnimationFrame(() => recipeDeleteAlert.current?.focus());
-            } else if (confirm(`‘${recipe.title}’ verwijderen?`)) {
-              setBlockedRecipeId(null);
-              change({ type: "deleteRecipe", id: recipe.id });
-            } }}><Trash2 size={14} /></button></div>
-            <button type="button" className="text-button inline recipe-image-button" aria-label={`AI-afbeelding maken voor ${recipe.title}`} disabled={!data.aiConfigured || imagePending[recipe.id] || data.recipeImages?.[recipe.id]?.status === "running"} onClick={() => void makeRecipeImage(recipe.id, !!data.recipeImages?.[recipe.id]?.image_id)}>{imagePending[recipe.id] || data.recipeImages?.[recipe.id]?.status === "running" ? <><LoaderCircle size={14} className="spin" />Afbeelding maken…</> : <><Sparkles size={14} />{data.recipeImages?.[recipe.id]?.image_id ? "Nieuwe AI-afbeelding" : "Maak AI-afbeelding"}</>}</button>
             {data.recipeImages?.[recipe.id]?.error && <p className="error recipe-image-error" role="alert">{data.recipeImages[recipe.id].error}</p>}
+            <div className="recipe-actions">
+              <button type="button" className="button recipe-plan-button" onClick={() => setDialog({ kind: "meal", date: week, slot: recipe.meal, meal: { id: "", date: week, slot: recipe.meal, recipeId: recipe.id, servings: data.settings.people } })}>Inplannen</button>
+              <button type="button" className="button recipe-more-button" title="Meer opties" aria-label={`Meer opties voor ${recipe.title}`} aria-haspopup="dialog" aria-busy={!!imagePending[recipe.id] || data.recipeImages?.[recipe.id]?.status === "running"} onClick={() => setDialog({ kind: "recipeActions", recipe })}>
+                {imagePending[recipe.id] || data.recipeImages?.[recipe.id]?.status === "running" ? <LoaderCircle size={18} className="spin" aria-hidden="true" /> : <Ellipsis size={20} aria-hidden="true" />}
+              </button>
+            </div>
           </div></article>)}<button className="new-recipe-card" onClick={() => setDialog({ kind: "recipe" })}><span><Plus size={25} /></span><strong>Een nieuwe favoriet?</strong><small>Voeg je eigen recept toe</small></button></div>
       </>}
       {tab === "shopping" && <div className="shopping-layout"><div>
@@ -380,7 +377,31 @@ export default function HouseholdApp() {
       close={() => setCooking(null)} aiConfigured={data.aiConfigured} ask={() => openAssistant(`Ik maak ‘${cooking.meal.recipe.title}’ voor ${cooking.meal.servings} porties${cooking.step ? ` en ben bij stap ${cooking.step}` : ""}. `)} />}
     <nav className="mobile-nav" aria-label="Hoofdnavigatie">{navigation}</nav>
     {productItem && <JumboProductPicker key={ingredientKey(productItem)} item={productItem} selected={data.jumboProducts?.[ingredientKey(productItem)]} revision={productSend?.revision ?? data.revision} initialProducts={productSend?.pending[0]?.candidates} explanation={productSend?.pending[0]?.reason} allowClear={!productSend} select={chooseProduct} close={() => { productFlowToken.current++; setProductItem(null); if (productSend) { setProductSend(null); setNotice("Versturen geannuleerd. Er zijn geen producten verstuurd."); } }} />}
-    {dialog && <Modal recipe={dialog.kind === "recipe"} title={dialog.kind === "recipe" ? dialog.recipe ? "Recept bewerken" : "Nieuw recept" : dialog.kind === "meal" ? "Maaltijd plannen" : dialog.pantry ? "Voorraad toevoegen" : "Product toevoegen"} close={() => setDialog(null)}>
+    {dialog?.kind === "recipeActions" && <Modal title="Receptopties" close={() => setDialog(null)}>
+      <p className="recipe-options-title">{dialog.recipe.title}</p>
+      <div className="recipe-options">
+        <button type="button" className="button" disabled={!data.aiConfigured || imagePending[dialog.recipe.id] || data.recipeImages?.[dialog.recipe.id]?.status === "running"} onClick={() => {
+          setDialog(null);
+          void makeRecipeImage(dialog.recipe.id, !!data.recipeImages?.[dialog.recipe.id]?.image_id);
+        }}>
+          {imagePending[dialog.recipe.id] || data.recipeImages?.[dialog.recipe.id]?.status === "running" ? <><LoaderCircle size={16} className="spin" aria-hidden="true" />Afbeelding maken…</> : <><Sparkles size={16} aria-hidden="true" />{data.recipeImages?.[dialog.recipe.id]?.image_id ? "Nieuwe AI-afbeelding" : "Maak AI-afbeelding"}</>}
+        </button>
+        <button type="button" className="button danger" disabled={busy} onClick={() => {
+          const recipe = dialog.recipe;
+          if (data.meals.some(meal => meal.recipeId === recipe.id)) {
+            setDialog(null);
+            setError("");
+            setBlockedRecipeId(recipe.id);
+            requestAnimationFrame(() => recipeDeleteAlert.current?.focus());
+          } else if (confirm(`‘${recipe.title}’ verwijderen?`)) {
+            setDialog(null);
+            setBlockedRecipeId(null);
+            change({ type: "deleteRecipe", id: recipe.id });
+          }
+        }}><Trash2 size={16} aria-hidden="true" />Recept verwijderen</button>
+      </div>
+    </Modal>}
+    {dialog && dialog.kind !== "recipeActions" && <Modal recipe={dialog.kind === "recipe"} title={dialog.kind === "recipe" ? dialog.recipe ? "Recept bewerken" : "Nieuw recept" : dialog.kind === "meal" ? "Maaltijd plannen" : dialog.pantry ? "Voorraad toevoegen" : "Product toevoegen"} close={() => setDialog(null)}>
       {error && <p className="error" role="alert">{error}</p>}{dialog.kind === "recipe" && <>
         {dialog.recipe && data.aiConfigured && <button type="button" className="text-button inline recipe-assistant" onClick={() => { openAssistant(`Ik wil het bestaande recept ‘${dialog.recipe!.title}’ aanpassen. `); setDialog(null); }}><Sparkles size={16} />Bewerk met AI</button>}
         <RecipeForm recipe={dialog.recipe} save={save} busy={busy} />
