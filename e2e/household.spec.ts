@@ -114,6 +114,17 @@ test("household can join, plan meals, edit recipes, manage shopping and use the 
   await expect(recipeDialog.getByRole("textbox", { name: "Bereiding", exact: true })).toHaveValue("1. Slice tomatoes and serve on toast.");
   await expect(recipeDialog.getByLabel("Ingrediënt 1", { exact: true })).toHaveValue("Tomatoes");
   await recipeDialog.getByRole("button", { name: "Venster sluiten" }).click();
+  const deletePlannedRecipe = page.getByRole("button", { name: "Pasta met citroen en spinazie verwijderen", exact: true });
+  await deletePlannedRecipe.click();
+  const planningLink = page.getByRole("link", { name: /^Naar avondeten op / });
+  await expect(planningLink).toBeInViewport();
+  await planningLink.click();
+  const plannedMealDialog = page.getByRole("dialog", { name: "Maaltijd plannen" });
+  await expect(plannedMealDialog.getByLabel("Uit je receptenboek")).toHaveValue("lemon-pasta");
+  await plannedMealDialog.getByRole("button", { name: "Maaltijd verwijderen", exact: true }).click();
+  await expect(plannedMealDialog).toHaveCount(0);
+  await expect(planningLink).toHaveCount(0);
+  await expect(deletePlannedRecipe).toBeVisible();
   await page.getByRole("button", { name: "Assistent", exact: true }).click();
   await expect(page.getByLabel("Bericht aan je keukenassistent")).toBeVisible();
   await expect(page.getByRole("button", { name: "Bericht versturen", exact: true })).toBeDisabled();

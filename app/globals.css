@@ -153,10 +153,20 @@
 .day-card-actions .text-button, .day-empty .text-button { min-height: 44px; }
 .day-empty { padding: 16px; }
 
-.order-switch { display: flex; flex-wrap: wrap; gap: 5px; background: #eef1e8; border: 1px solid var(--border); border-radius: 11px; padding: 4px; margin: 0 0 18px; max-width: 490px; }
-.order-switch button { flex: 1; min-height: 44px; padding: 8px 12px; border-radius: 7px; font-size: 15px; font-weight: 600; color: #4c5d46; }
+.order-switch { display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(max-content, 1fr); gap: 5px; background: #eef1e8; border: 1px solid var(--border); border-radius: 11px; padding: 4px; margin: 0 0 18px; max-width: 490px; }
+.order-switch button { display: flex; align-items: center; justify-content: center; gap: 5px; white-space: nowrap; min-height: 44px; padding: 8px 6px; border-radius: 7px; font-size: 15px; font-weight: 600; color: #4c5d46; }
 .order-switch button.selected { background: white; color: #234532; }
-.order-switch button span { display: inline-block; margin-left: 4px; font-size: 12px; }
+.order-count { border-radius: 6px; background: #e6ecdf; padding: 2px 5px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.app-shell .order-week-toolbar { display: grid; justify-items: center; justify-content: stretch; gap: 4px; }
+.app-shell .order-week-toolbar .week-control { justify-content: center; gap: 8px; flex-wrap: nowrap; }
+.order-week-status { display: grid; place-items: center; min-height: 44px; }
+.order-week-status .text-button { min-height: 44px; }
+.shopping-send { padding: 0 20px 16px; }
+.shopping-send .button { min-height: 46px; font-size: 15px; }
+.recipe-delete-alert { align-items: flex-start; scroll-margin-top: 85px; }
+.recipe-planning-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.recipe-planning-links .button { min-height: 44px; font-size: 14px; color: var(--ink); }
+.recipe-planning-links .button svg { flex: none; }
 .app-shell .week-control strong { font-size: 15px; }
 .app-shell .week-control .icon-button { min-width: 44px; min-height: 44px; }
 .planner-details { border: 1px solid var(--border); background: #fbfcf7; border-radius: 11px; padding: 12px; }
@@ -206,7 +216,7 @@ body:has(.assistant-modal[open], .cooking-modal[open]) { overflow: hidden; }
   .app-topbar { padding: 0 16px; }
   .app-topbar .button > span { display: inline; }
   .app-page-heading > .button { font-size: 14px; }
-  .app-shell .week-control { gap: 3px; flex-wrap: wrap; }
+  .app-shell .shopping-panel .section-heading { align-items: flex-start; flex-wrap: wrap; }
   .app-shell .chat-composer { padding-bottom: max(14px, env(safe-area-inset-bottom)); }
   .assistant-modal { position: fixed; inset: 0; width: 100%; height: 100dvh; margin: 0; max-width: 100%; border: 0; border-radius: 0; }
   .assistant-modal > header { padding-top: max(12px, env(safe-area-inset-top)); }

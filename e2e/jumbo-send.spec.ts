@@ -29,7 +29,34 @@ for (const cancel of [false, true]) test(cancel ? "cancelling an uncertain match
   });
   await page.goto("/"); await page.getByRole("button", { name: "Bestelling", exact: true }).first().click();
   await page.getByRole("button", { name: /^Boodschappenlijst/ }).click();
-  await page.getByRole("button", { name: "Naar Jumbo-mandje sturen" }).click();
+  const send = page.getByRole("button", { name: "Naar Jumbo-mandje sturen" });
+  if (!cancel) {
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(send).toBeInViewport();
+      const bounds = await page.locator(".order-week-toolbar").evaluate(toolbar => {
+        const picker = toolbar.querySelector(".week-control")!.getBoundingClientRect();
+        const status = toolbar.querySelector(".order-week-status")!.getBoundingClientRect();
+        const container = toolbar.getBoundingClientRect();
+        const count = document.querySelector(".order-count")!;
+        const label = document.createRange();
+        label.selectNode(count.previousSibling!);
+        const labelBounds = label.getBoundingClientRect();
+        const countBounds = count.getBoundingClientRect();
+        return {
+          pickerOffset: picker.left + picker.width / 2 - container.left - container.width / 2,
+          statusBelowPicker: status.top >= picker.bottom,
+          countAfterLabel: countBounds.left >= labelBounds.right,
+          countOnSameLine: labelBounds.top < countBounds.bottom && countBounds.top < labelBounds.bottom,
+          fits: document.documentElement.scrollWidth <= window.innerWidth,
+          sendAboveList: document.querySelector(".shopping-send")!.getBoundingClientRect().bottom <= document.querySelector(".shopping-items")!.getBoundingClientRect().top,
+        };
+      });
+      expect(Math.abs(bounds.pickerOffset)).toBeLessThan(2);
+      expect(bounds).toMatchObject({ statusBelowPicker: true, countAfterLabel: true, countOnSameLine: true, fits: true, sendAboveList: true });
+    }
+  }
+  await send.click();
   const dialog = page.getByRole("dialog", { name: "Jumbo-product kiezen" });
   await expect(dialog.getByText("Welke melkvariant bedoel je?")).toBeVisible(); expect(sent).toBe(0);
   if (cancel) { await dialog.getByRole("button", { name: "Venster sluiten" }).click(); await expect(page.getByRole("status").filter({ hasText: "geannuleerd" })).toBeVisible(); expect(sent).toBe(0); }
