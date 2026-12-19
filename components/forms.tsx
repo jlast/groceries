@@ -30,27 +30,52 @@ export function RecipeForm({ recipe, save, busy }: { recipe?: Recipe; save: (act
 export function ItemForm({ save, pantry, busy }: { save: (action: Action) => Promise<unknown>; pantry: boolean; busy: boolean }) {
   return <form className="stack-form" onSubmit={async e => { e.preventDefault(); const f = new FormData(e.currentTarget); await save({ type: pantry ? "pantry" : "manualItem", item: { name: String(f.get("name")), amount: Number(f.get("amount")), unit: f.get("unit") as Ingredient["unit"] } }); }}><label>Product<input name="name" placeholder="Bijv. melk" required autoFocus maxLength={120} /></label><div className="form-grid"><label>Hoeveelheid<input name="amount" type="number" min="0.01" step="any" max="100000" defaultValue="1" required /></label><label>Eenheid<select aria-label="Eenheid" name="unit" defaultValue="pcs">{units.map(u => <option key={u} value={u}>{unitLabels[u]}</option>)}</select></label></div>{pantry && <p className="form-note">Gebruik dezelfde ingrediëntnamen als in je recepten. Je voorraad wordt van de benodigdheden voor elke week afgetrokken; werk de hoeveelheden bij wanneer je iets gebruikt.</p>}<button className="button primary" disabled={busy}>{busy ? "Opslaan…" : pantry ? "Aan voorraad toevoegen" : "Aan boodschappenlijst toevoegen"}</button></form>;
 }
+const commonTimeZones = [
+  ["Europe/Amsterdam", "Amsterdam"],
+  ["Europe/Brussels", "Brussel"],
+  ["Europe/London", "Londen"],
+  ["UTC", "UTC"],
+];
+const otherTimeZones = (Intl.supportedValuesOf?.("timeZone") ?? []).filter(zone => !commonTimeZones.some(([value]) => value === zone));
+
+export function EssentialsForm({ items, revision, save, busy }: { items: Ingredient[]; revision: number; save: (action: Action, revision?: number) => Promise<number | undefined>; busy: boolean }) {
+  const [draft, setDraft] = useState<{ items: Ingredient[]; revision: number } | null>(null);
+  return <details className="panel essentials-panel">
+    <summary>Altijd op de lijst</summary>
+    <form className="stack-form essentials-form" onSubmit={async event => {
+      event.preventDefault();
+      if (draft && await save({ type: "essentials", items: draft.items }, draft.revision) !== undefined) setDraft(null);
+    }}>
+      <p className="form-note">Deze producten komen elke week op je boodschappenlijst. Je voorraad wordt ervan afgetrokken.</p>
+      <IngredientRows value={draft?.items ?? items} onChange={next => setDraft({ items: next, revision: draft?.revision ?? revision })} />
+      <button type="submit" className="button primary" disabled={!draft || busy}>Vaste boodschappen opslaan</button>
+    </form>
+  </details>;
+}
+
 export function SettingsForm({ settings, revision, save, busy }: { settings: Settings; revision: number; save: (action: Action, revision?: number) => Promise<number | undefined>; busy: boolean }) {
-  const [essentials, setEssentials] = useState(settings.essentials);
   const [baseRevision, setBaseRevision] = useState(revision);
   const days = dayLabels;
   return <form className="settings-form" onSubmit={async e => {
     e.preventDefault(); const f = new FormData(e.currentTarget);
-    const savedRevision = await save({ type: "settings", settings: { name: String(f.get("name")), people: Number(f.get("people")), budget: Number(f.get("budget")), preferences: String(f.get("preferences")), timezone: String(f.get("timezone")), preparationDay: Number(f.get("preparationDay")), preparationTime: String(f.get("preparationTime")), deliveryDay: Number(f.get("deliveryDay")), deliveryWindow: String(f.get("deliveryWindow")), automationEnabled: f.get("automationEnabled") === "on", menuAutomationEnabled: f.get("menuAutomationEnabled") === "on", essentials } }, baseRevision);
+    const savedRevision = await save({ type: "settings", settings: { name: String(f.get("name")), people: Number(f.get("people")), budget: Number(f.get("budget")), preferences: String(f.get("preferences")), timezone: String(f.get("timezone")), preparationDay: Number(f.get("preparationDay")), preparationTime: String(f.get("preparationTime")), deliveryDay: Number(f.get("deliveryDay")), deliveryWindow: String(f.get("deliveryWindow")), automationEnabled: f.get("automationEnabled") === "on", menuAutomationEnabled: f.get("menuAutomationEnabled") === "on" } }, baseRevision);
     if (savedRevision !== undefined) setBaseRevision(savedRevision);
   }}>
     <section className="panel settings-section"><div className="section-heading"><div><h2>Je huishouden</h2></div></div>
-      <div className="form-grid"><label>Naam van het huishouden<input name="name" defaultValue={settings.name} maxLength={80} required /></label><label>Standaardaantal porties<input name="people" type="number" defaultValue={settings.people} min="1" max="30" required /></label><label>Weekbudget (€)<input name="budget" type="number" min="0" max="10000" step="0.01" defaultValue={settings.budget} required /></label><label>Tijdzone<input name="timezone" defaultValue={settings.timezone} required /></label></div>
+      <div className="form-grid"><label>Naam van het huishouden<input name="name" defaultValue={settings.name} maxLength={80} required /></label><label>Standaardaantal porties<input name="people" type="number" defaultValue={settings.people} min="1" max="30" required /></label><label>Weekbudget (€)<input name="budget" type="number" min="0" max="10000" step="0.01" defaultValue={settings.budget} required /></label><label>Tijdzone<select name="timezone" defaultValue={settings.timezone} required>
+        {!commonTimeZones.some(([zone]) => zone === settings.timezone) && !otherTimeZones.includes(settings.timezone) && <option value={settings.timezone}>{settings.timezone}</option>}
+        {commonTimeZones.map(([zone, label]) => <option key={zone} value={zone}>{label}</option>)}
+        {otherTimeZones.length > 0 && <optgroup label="Meer tijdzones">{otherTimeZones.map(zone => <option key={zone} value={zone}>{zone.replaceAll("_", " ")}</option>)}</optgroup>}
+      </select></label></div>
       <label>Eetvoorkeuren en dieetwensen<textarea name="preferences" rows={8} defaultValue={settings.preferences} placeholder="Bijv. vegetarisch, geen pinda’s of op dinsdag alleen iets opwarmen…" maxLength={3000} /></label><p className="form-note">De weekmenuplanner gebruikt deze voorkeuren per dag, ook als je vooruit wilt koken. Het budget is een richtbedrag, geen gevalideerde prijsschatting.</p>
     </section>
     <section className="panel settings-section"><div className="section-heading"><div><h2>Je weekritme</h2></div></div>
-      <div className="form-grid"><label>Menu en boodschappen voorbereiden op<select name="preparationDay" defaultValue={settings.preparationDay}>{days.map((d, i) => <option key={d} value={i}>{d}</option>)}</select></label><label>Om<input name="preparationTime" type="time" required defaultValue={settings.preparationTime} /></label><label>Gewenste bezorgdag<select name="deliveryDay" defaultValue={settings.deliveryDay}>{days.map((d, i) => <option key={d} value={i}>{d}</option>)}</select></label><label>Gewenst tijdvak<input name="deliveryWindow" defaultValue={settings.deliveryWindow} placeholder="Zaterdag, 09:00–12:00" maxLength={100} /></label></div>
+      <div className="form-grid week-rhythm-grid"><label>Voorbereidingsdag<select name="preparationDay" defaultValue={settings.preparationDay}>{days.map((d, i) => <option key={d} value={i}>{d}</option>)}</select></label><label>Tijdstip<input name="preparationTime" type="time" required defaultValue={settings.preparationTime} /></label><label>Gewenste bezorgdag<select name="deliveryDay" defaultValue={settings.deliveryDay}>{days.map((d, i) => <option key={d} value={i}>{d}</option>)}</select></label><label>Gewenst tijdvak<input name="deliveryWindow" defaultValue={settings.deliveryWindow} placeholder="Zaterdag, 09:00–12:00" maxLength={100} /></label></div>
       <label className="checkbox-label"><input type="checkbox" name="menuAutomationEnabled" defaultChecked={settings.menuAutomationEnabled ?? false} />Avondmenu automatisch invullen</label>
       <p className="form-note">Vult lege avonden vanaf de komende bezorgdag met je eigen passende recepten. Bestaande maaltijden blijven staan. Bij te weinig recepten krijg je voorstellen die je zelf kunt bewaren en inplannen. Bijvoorbeeld: woensdag plannen voor donderdag t/m woensdag.</p>
       <label className="checkbox-label"><input type="checkbox" name="automationEnabled" defaultChecked={settings.automationEnabled} />De lokale boodschappenlijst automatisch voorbereiden</label>
       <p className="form-note">Je bezorgweek loopt zeven dagen vanaf de gewenste bezorgdag. Het planmoment gebruikt je tijdzone. Op de bezorgdag zelf bereiden we de volgende bezorgweek voor. De server haalt een gemist planmoment in zolang de bezorgdatum nog in de toekomst ligt.</p>
     </section>
-    <section className="panel settings-section"><div className="section-heading"><div><h2>Altijd op de lijst</h2><p>Wekelijkse hoeveelheden, toegevoegd voordat je voorraad wordt afgetrokken.</p></div></div><IngredientRows value={essentials} onChange={setEssentials} /></section>
     <button className="button primary" disabled={busy}>{busy ? "Opslaan…" : "Instellingen opslaan"}</button>
   </form>;
 }

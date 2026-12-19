@@ -5,7 +5,8 @@ import { localDateTime, menuProfile } from "./delivery";
 import { menuProposalSchema } from "./menu-schema";
 
 export const actionSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("settings"), settings: settingsSchema }),
+  z.object({ type: z.literal("settings"), settings: settingsSchema.partial({ essentials: true }) }),
+  z.object({ type: z.literal("essentials"), items: settingsSchema.shape.essentials }),
   z.object({ type: z.literal("recipe"), recipe: recipeSchema }),
   z.object({ type: z.literal("deleteRecipe"), id: z.string() }),
   z.object({ type: z.literal("meal"), meal: mealSchema }),
@@ -26,9 +27,14 @@ export function applyAction(revision: number, rawAction: unknown) {
     switch (action.type) {
       case "settings": {
         const rawSettings = (rawAction as { settings?: { menuAutomationEnabled?: unknown } }).settings;
-        state.settings = { ...action.settings, menuAutomationEnabled: rawSettings?.menuAutomationEnabled === undefined ? state.settings.menuAutomationEnabled ?? false : action.settings.menuAutomationEnabled };
+        state.settings = {
+          ...action.settings,
+          essentials: action.settings.essentials ?? state.settings.essentials,
+          menuAutomationEnabled: rawSettings?.menuAutomationEnabled === undefined ? state.settings.menuAutomationEnabled ?? false : action.settings.menuAutomationEnabled,
+        };
         break;
       }
+      case "essentials": state.settings.essentials = action.items; break;
       case "recipe": {
         const existing = state.recipes.find(r => r.id === action.recipe.id);
         const recipe = { ...formatRecipeContent(action.recipe), source: action.recipe.source ?? existing?.source, id: action.recipe.id || newId() };

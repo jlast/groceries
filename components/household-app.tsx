@@ -16,7 +16,7 @@ import { MenuPlanningPanel } from "./menu-planning-panel";
 import { NotificationSettings } from "./notification-settings";
 import type { ProductMatch } from "@/lib/jumbo-matching";
 import type { RecipeImage } from "@/lib/recipe-images";
-import { ItemForm, Modal, RecipeForm, SettingsForm } from "./forms";
+import { EssentialsForm, ItemForm, Modal, RecipeForm, SettingsForm } from "./forms";
 import { dayLabels, mealLabels, numberLabel, unitLabels } from "@/lib/locale";
 import { jumboBasketSchema, type JumboBasketData } from "@/lib/jumbo-basket";
 import { JumboBasket } from "./jumbo-basket";
@@ -320,6 +320,7 @@ export default function HouseholdApp() {
           </div></article>)}<button className="new-recipe-card" onClick={() => setDialog({ kind: "recipe" })}><span><Plus size={25} /></span><strong>Een nieuwe favoriet?</strong><small>Voeg je eigen recept toe</small></button></div>
       </>}
       {tab === "shopping" && <div className="shopping-layout"><div>
+        <EssentialsForm items={data.settings.essentials} revision={data.revision} save={save} busy={busy} />
         <section className="panel shopping-panel">
           <div className="section-heading">
             <div><h2>Ingrediënten voor deze week</h2>{completed > 0 && <p>{completed} afgevinkt</p>}</div>

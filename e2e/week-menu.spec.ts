@@ -11,7 +11,7 @@ test("configure a Thursday delivery week, fill dinners and choose an unsaved rec
   const closeAssistant = page.getByRole("button", { name: "Assistent sluiten" });
   if (await closeAssistant.isVisible()) await closeAssistant.click();
   await page.getByLabel("Gewenste bezorgdag").selectOption("4");
-  await page.getByLabel("Menu en boodschappen voorbereiden op").selectOption("3");
+  await page.getByLabel("Voorbereidingsdag").selectOption("3");
   await page.getByLabel("Standaardaantal porties").fill("4");
   await page.getByLabel("Eetvoorkeuren en dieetwensen").fill("Vegetarisch, geen kip");
   await page.getByRole("checkbox", { name: "Avondmenu automatisch invullen", exact: true }).check();

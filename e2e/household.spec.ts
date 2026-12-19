@@ -31,6 +31,14 @@ test("household can join, plan meals, edit recipes, manage shopping and use the 
   await page.getByLabel("Eenheid", { exact: true }).selectOption("g");
   await page.getByRole("button", { name: "Aan voorraad toevoegen", exact: true }).click();
   await expect(page.getByRole("button", { name: "Pasta afvinken", exact: true })).toHaveCount(0);
+  await page.getByText("Altijd op de lijst", { exact: true }).click();
+  const essentials = page.locator(".essentials-form");
+  await essentials.getByRole("button", { name: "Ingrediënt toevoegen", exact: true }).click();
+  await essentials.getByLabel("Ingrediënt 1", { exact: true }).fill("Havermout");
+  await essentials.getByLabel("Hoeveelheid 1", { exact: true }).fill("500");
+  await essentials.getByLabel("Eenheid 1", { exact: true }).selectOption("g");
+  await essentials.getByRole("button", { name: "Vaste boodschappen opslaan", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Havermout afvinken", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Recepten", exact: true }).first().click();
   await page.getByRole("button", { name: "Nieuw recept", exact: true }).click();
   await page.getByLabel("Naam van het recept").fill("Test tomato toast with roasted tomatoes, creamy cheese, fresh herbs and crispy buttered sourdough");
@@ -58,6 +66,16 @@ test("household can join, plan meals, edit recipes, manage shopping and use the 
   await desktopDialog.getByRole("button", { name: "Venster sluiten" }).click();
   await page.reload();
   await page.getByRole("button", { name: "Instellingen", exact: true }).first().click();
+  await expect(page.getByText("Altijd op de lijst", { exact: true })).toHaveCount(0);
+  await page.getByRole("combobox", { name: "Tijdzone", exact: true }).selectOption("Europe/Brussels");
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const day = await page.getByLabel("Voorbereidingsdag").boundingBox();
+    const time = await page.getByLabel("Tijdstip", { exact: true }).boundingBox();
+    expect(Math.abs(day!.y - time!.y)).toBeLessThan(2);
+    expect(time!.x + time!.width).toBeLessThanOrEqual(width);
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
   await page.getByLabel("Naam van het huishouden").fill("The test table");
   await page.getByRole("button", { name: "Instellingen opslaan", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "Opgeslagen" })).toBeVisible();
@@ -72,6 +90,8 @@ test("household can join, plan meals, edit recipes, manage shopping and use the 
   await page.reload();
   const state = await (await page.request.get("/api/state")).json();
   expect(state.settings.name).toBe("The test table");
+  expect(state.settings.timezone).toBe("Europe/Brussels");
+  expect(state.settings.essentials).toEqual([{ name: "Havermout", amount: 500, unit: "g" }]);
   const forbidden = await page.request.post("/api/jumbo", { headers: { Origin: "http://127.0.0.1:3100" }, data: { operation: "submitOrder", revision: state.revision } });
   expect(forbidden.status()).toBe(400);
   const noOrigin = await page.request.post("/api/state", { data: { revision: state.revision, action: { type: "deleteRecipe", id: "lemon-pasta" } } });
