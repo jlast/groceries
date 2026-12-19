@@ -8,8 +8,8 @@ test("sending to Jumbo reports quantity updates and shows the actual read-back l
   const addition = await page.request.post("/api/state", { headers: { Origin: origin }, data: { revision: state.revision, action: { type: "manualItem", item: { name: "Snoeptomaten", amount: 500, unit: "g" } } } });
   expect(addition.ok()).toBe(true);
   const wanted = [
-    { id: "tomatoes", term: "", sku: "tomato", completed: false, product: { sku: "tomato", title: "Jumbo Snoeptomaten", pack_size: "500 g", image: null, price: 249, promo_price: null, is_available: true } },
-    { id: "milk", term: "", sku: "milk", completed: false, product: { sku: "milk", title: "Jumbo Melk", pack_size: "1 l", image: null, price: 179, promo_price: null, is_available: true } },
+    { id: "tomatoes", term: "Jumbo Snoeptomaten", sku: "tomato", completed: false, product: { sku: "tomato", title: "Jumbo Snoeptomaten", pack_size: "500 g", image: null, price: 249, promo_price: null, is_available: true } },
+    { id: "milk", term: "Jumbo Melk", sku: "milk", completed: false, product: { sku: "milk", title: "Jumbo Melk", pack_size: "1 l", image: null, price: 179, promo_price: null, is_available: true } },
   ];
   let list = { isActive: true, items: [...Array.from({ length: 5 }, (_, index) => ({ ...wanted[0], id: `other-${index}`, sku: `other-${index}`, product: { ...wanted[0].product, sku: `other-${index}`, title: `Ander product ${index + 1}` } })), ...wanted] };
   let fail = false;
@@ -33,12 +33,15 @@ test("sending to Jumbo reports quantity updates and shows the actual read-back l
   await expect(receipt.getByText("Jumbo Snoeptomaten", { exact: true })).toBeVisible();
   await expect(receipt.getByText("Jumbo Melk", { exact: true })).toBeVisible();
   await expect(receipt.getByText("Gewenst in Weektable: 4 stuks Melk")).toBeVisible();
+  await expect(receipt.locator(".is-confirmed")).toHaveCount(2);
   await receipt.screenshot({ path: "test-results/jumbo-verification.png" });
   await expect(remote.locator(".jumbo-reported-list")).not.toHaveAttribute("open");
   await remote.locator(".jumbo-reported-list summary").click();
   await expect(remote.locator(".jumbo-reported-list li")).toHaveCount(7);
   list = { ...list, items: [wanted[1]] };
   await page.getByRole("button", { name: "Jumbo-lijst bekijken" }).click();
+  await expect(receipt.locator(".is-missing")).toHaveCount(1);
+  await expect(receipt.locator(".is-confirmed")).toContainText("Jumbo Melk");
   await expect(receipt.locator(".is-missing")).toContainText("Jumbo Snoeptomaten");
   await expect(receipt.locator(".is-missing")).toContainText("Niet bevestigd in de actuele Jumbo-lijst");
   fail = true;
