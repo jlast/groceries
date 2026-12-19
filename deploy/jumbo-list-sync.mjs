@@ -141,7 +141,11 @@ async function performProductSend(client, input, path, signal) {
     signal?.throwIfAborted();
     for (const product of (await getProducts(client, { skus: groups.slice(offset, offset + 25).map(group => group.sku) })).products) products.set(product.sku, product);
   }
-  for (const group of groups) if (!products.get(group.sku)?.is_available) throw new Error("Een gekozen Jumbo-product is niet beschikbaar. Klik opnieuw op versturen om een vervanger te kiezen.");
+  for (const group of groups) {
+    const product = products.get(group.sku);
+    if (!product?.is_available || !product.title.trim()) throw new Error("Een gekozen Jumbo-product is niet beschikbaar. Klik opnieuw op versturen om een vervanger te kiezen.");
+    group.term = product.title.trim();
+  }
   const before = structuredClone(await client.getShoppingList());
   const beforeOrigins = await shoppingListOrigins(client, before);
   const basketIds = new Set(beforeOrigins.basket_derived_ids);
@@ -157,22 +161,24 @@ async function performProductSend(client, input, path, signal) {
         if ((tracked || legacyNote) && !protectedByOtherIngredient(row.id, keys)) owned.set(row.id, row);
       }
     }
-    group.remote = before.items.find(row => row.id && !basketIds.has(row.id) && row.sku === group.sku && !row.term.trim())
+    const matchingRows = before.items.filter(row => row.id && !basketIds.has(row.id) && row.sku === group.sku);
+    group.remote = matchingRows.find(row => row.term.trim() === group.term && !row.completed)
+      ?? matchingRows[0]
       ?? [...owned.values()].find(row => !row.sku || row.sku === group.sku || !grouped.has(row.sku)) ?? null;
     for (const row of owned.values()) cleanup.set(row.id, { id: row.id, term: row.term, sku: row.sku ?? null });
     group.cleanup = [...cleanup.values()];
-    group.changed = !group.remote || group.remote.sku !== group.sku || Boolean(group.remote.term.trim()) || group.remote.completed;
+    group.changed = !group.remote || group.remote.sku !== group.sku || group.remote.term.trim() !== group.term || group.remote.completed;
     for (const member of group.members) state.entries[member.key] = { id: group.remote?.id ?? null, term: member.term, sku: group.sku, verified: false, cleanup: group.cleanup };
   }
   signal?.throwIfAborted(); await saveState(path, state);
   if (!before.isActive) await client.setShoppingListActive(true);
   const changes = groups.filter(group => group.changed);
-  if (changes.length) await client.editShoppingListItems({ items: changes.map(group => ({ ...(group.remote ? { id: group.remote.id } : {}), sku: group.sku, term: "", completed: false })) });
+  if (changes.length) await client.editShoppingListItems({ items: changes.map(group => ({ ...(group.remote ? { id: group.remote.id } : {}), sku: group.sku, term: group.term, completed: false })) });
   let after = await client.getShoppingList();
   const afterOrigins = await shoppingListOrigins(client, after);
   for (const id of afterOrigins.basket_derived_ids) basketIds.add(id);
-  const canonical = (list, group) => list.items.find(row => row.id && !basketIds.has(row.id) && row.id === group.remote?.id && row.sku === group.sku && !row.term.trim() && !row.completed)
-    ?? list.items.find(row => row.id && !basketIds.has(row.id) && row.sku === group.sku && !row.term.trim() && !row.completed);
+  const canonical = (list, group) => list.items.find(row => row.id && !basketIds.has(row.id) && row.id === group.remote?.id && row.sku === group.sku && row.term.trim() === group.term && !row.completed)
+    ?? list.items.find(row => row.id && !basketIds.has(row.id) && row.sku === group.sku && row.term.trim() === group.term && !row.completed);
   for (let attempt = 0; attempt < 3 && (!after.isActive || groups.some(group => !canonical(after, group))); attempt++) {
     signal?.throwIfAborted(); await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1))); after = await client.getShoppingList();
   }
@@ -219,7 +225,7 @@ export function registerListSyncTool(server, client) {
     try { return { content: [{ type: "text", text: JSON.stringify(await syncShoppingList(client, args, defaultPath(), context?.signal)) }] }; }
     catch (error) { return { isError: true, content: [{ type: "text", text: error instanceof Error ? error.message : "De Jumbo-lijst kon niet worden bijgewerkt." }] }; }
   });
-  server.registerTool("jumbo_sync_products", { title: "Echte Jumbo-producten versturen", description: "Send selected catalogue SKUs as real product rows with empty term, never as notes. Verify products before retiring app-generated quantity notes.", inputSchema: productSendInputSchema }, async (args, context) => {
+  server.registerTool("jumbo_sync_products", { title: "Echte Jumbo-producten versturen", description: "Send selected catalogue SKUs as real product rows with their catalogue titles, never as notes. Verify products before retiring app-generated quantity notes.", inputSchema: productSendInputSchema }, async (args, context) => {
     try { return { content: [{ type: "text", text: JSON.stringify(await syncProductList(client, args, defaultPath(), context?.signal)) }] }; }
     catch (error) { return { isError: true, content: [{ type: "text", text: error instanceof Error ? error.message : "Producten konden niet worden verstuurd." }] }; }
   });

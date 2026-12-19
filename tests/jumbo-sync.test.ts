@@ -163,12 +163,12 @@ test("unknown and conflicting product choices are rejected before mutating Jumbo
   await assert.rejects(syncShoppingList(fixture.client, { items: [{ name: "Een", amount: 1, unit: "pcs", sku: "milk-sku" }, { name: "Twee", amount: 2, unit: "pcs", sku: "milk-sku" }] }, fixture.path), /meerdere boodschappen/);
   assert.equal(fixture.writes.length, 0);
 });
-test("product-only sending clears the note text and verifies a real SKU row", async () => {
+test("product-only sending replaces a legacy note with the catalogue title and SKU", async () => {
   const fixture = await setup([{ id: "note", term: "Snoeptomaten (500 g)", sku: null, completed: false }]);
   const input = { items: [{ name: "Snoeptomaten", amount: 500, unit: "g", sku: "tomato-sku" }] };
   const result = await syncProductList(fixture.client, input, fixture.path);
   assert.equal(result.products_only, true); assert.equal(fixture.items.length, 1);
-  assert.equal(fixture.items[0].sku, "tomato-sku"); assert.equal(fixture.items[0].term, "");
+  assert.equal(fixture.items[0].sku, "tomato-sku"); assert.equal(fixture.items[0].term, "Jumbo Snoeptomaten");
   await syncProductList(fixture.client, input, fixture.path); assert.equal(fixture.writes.length, 1);
 });
 test("two ingredient aliases become one real product and only their legacy notes are retired", async () => {
@@ -180,9 +180,9 @@ test("two ingredient aliases become one real product and only their legacy notes
   ]);
   const result = await syncProductList(fixture.client, { items: [{ name: "Snoeptomaten", amount: 500, unit: "g", sku: "tomato-sku" }, { name: "Tomaatjes Snackgroente", amount: 500, unit: "g", sku: "tomato-sku" }] }, fixture.path);
   assert.equal(result.removed_notes, 2); assert.equal(fixture.items.length, 2);
-  assert.ok(fixture.items.some(row => row.id === "catalogue")); assert.ok(fixture.items.some(row => row.id === "personal"));
+  assert.ok(fixture.items.some(row => row.id === "catalogue" && row.term === "Jumbo Snoeptomaten")); assert.ok(fixture.items.some(row => row.id === "personal"));
 });
-test("product-only sending never silently falls back to notes or accepts SKU-plus-text as success", async () => {
+test("product-only sending rejects entries with a mismatched title, even when the SKU matches", async () => {
   const fixture = await setup();
   await assert.rejects(syncProductList(fixture.client, milk(1), fixture.path)); assert.equal(fixture.writes.length, 0);
   const edit = fixture.client.editShoppingListItems;
@@ -196,7 +196,7 @@ test("lost cleanup responses recover without duplicating products or replaying n
   const input = { items: [{ name: "Snoeptomaten", amount: 500, unit: "g", sku: "tomato-sku" }] };
   await assert.rejects(syncProductList(fixture.client, input, fixture.path), /Cleanup response lost/);
   await syncProductList(fixture.client, input, fixture.path);
-  assert.equal(deletions, 1); assert.equal(fixture.items.length, 1); assert.equal(fixture.writes.length, 0);
+  assert.equal(deletions, 1); assert.equal(fixture.items.length, 1); assert.equal(fixture.writes.length, 1);
 });
 test("a note changed by the user after product confirmation is not retired", async () => {
   const fixture = await setup([{ id: "product", term: "", sku: "tomato-sku", completed: false }, { id: "note", term: "Snoeptomaten (500 g)", sku: null, completed: false }]);
