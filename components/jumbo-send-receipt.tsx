@@ -18,6 +18,21 @@ export function JumboSendReceipt({ verification, list, timezone }: { verificatio
         {product.requirements.map((requirement, index) => <small key={index}>Gewenst in Weektable: {numberLabel(requirement.amount)} {unitLabels[requirement.unit as Ingredient["unit"]] ?? requirement.unit} {requirement.name}</small>)}
       </div></li>;
     })}</ul>
+    <details>
+      <summary>Jumbo-verzenddiagnostiek</summary>
+      <p>Jumbo-API: {list.items.length} lijstregels. {list.basket_checked ? `${excluded.size} regel-ID’s komen ook uit het winkelmandje.` : "Regel-ID’s uit het winkelmandje konden niet worden vergeleken."}</p>
+      <ul>{verification.products.map(product => {
+        const action = { added: "Nieuwe regel", updated: "Regel bijgewerkt", unchanged: "Bestaande regel hergebruikt" }[product.action];
+        return <li key={product.sku}>
+          <div>
+            <strong>{product.sku} · {action}</strong>
+            {list.items.filter(row => row.sku === product.sku).map((row, index) => <small key={row.id ?? index}>
+              {row.id ? `Regel …${row.id.slice(-6)}` : "Regel zonder ID"} · {row.term.trim() === product.title.trim() ? "Productnaam komt overeen" : row.term.trim() ? "Afwijkende productnaam" : "Leeg tekstveld"} · {row.completed ? "Afgevinkt" : "Open"}{row.id && excluded.has(row.id) ? " · Ook in mandje" : ""}
+            </small>)}
+          </div>
+        </li>;
+      })}</ul>
+    </details>
     <p>De Jumbo-API heeft de productnamen en productcodes teruggegeven. Controleer in de Jumbo-app of de producten zichtbaar zijn.</p>
   </section>;
 }
