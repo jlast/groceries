@@ -106,3 +106,31 @@ test("a partial menu shows its saved dinner and lets the household retry remaini
   await expect(menu.getByRole("button", { name: "Vul lege dagen", exact: true })).toBeEnabled();
   await expect(page.getByRole("button", { name: /Avondeten: Pasta met citroen en spinazie/ })).toBeVisible();
 });
+
+test("the prep day shows every dish to cook and totals portions for shared batches", async ({ page }) => {
+  const origin = "http://127.0.0.1:3100";
+  expect((await page.request.post("/api/auth", { headers: { Origin: origin }, data: { mode: "register", name: "Batch Cook", password: "a-good-long-test-password", invite: "e2e-household-invite" } })).ok()).toBe(true);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route("**/api/state", async route => {
+    const data = await (await route.fetch()).json();
+    const today = new Date().toISOString().slice(0, 10);
+    const week = plusDays(today, -((weekday(today) - 4 + 7) % 7));
+    const monday = plusDays(week, 4), tuesday = plusDays(week, 5), wednesday = plusDays(week, 6);
+    await route.fulfill({ json: {
+      ...data,
+      settings: { ...data.settings, deliveryDay: 4, timezone: "UTC" },
+      recipes: [...data.recipes, { ...data.recipes[0], id: "batch-andijvie", title: "Andijviestamppot" }],
+      meals: [
+        { id: "monday", date: monday, slot: "dinner", recipeId: "lemon-pasta", servings: 3 },
+        { id: "tuesday", date: tuesday, prepDate: monday, slot: "dinner", recipeId: "lemon-pasta", servings: 3 },
+        { id: "wednesday", date: wednesday, prepDate: monday, slot: "dinner", recipeId: "batch-andijvie", servings: 3 },
+      ],
+    } });
+  });
+  await page.goto("/");
+  const prep = page.getByRole("region", { name: /Voorbereiden op maandag/ });
+  await expect(prep.getByRole("button", { name: /Pasta met citroen.*6 porties.*maandag en dinsdag/ })).toBeVisible();
+  await expect(prep.getByRole("button", { name: /Andijviestamppot.*3 porties.*woensdag/ })).toBeVisible();
+  await prep.getByRole("button", { name: /Andijviestamppot/ }).click();
+  await expect(page.getByRole("dialog").getByRole("textbox", { name: "Naam van het recept" })).toHaveValue("Andijviestamppot");
+});

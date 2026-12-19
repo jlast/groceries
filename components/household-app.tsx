@@ -177,6 +177,26 @@ export default function HouseholdApp() {
   const days = Array.from({ length: 7 }, (_, i) => plusDays(week, i));
   const today = localDateTime(new Date(), data.settings.timezone).date;
   const weekMeals = data.meals.filter(m => days.includes(m.date));
+  const prepMeals = data.meals.filter(meal => meal.prepDate && days.includes(meal.prepDate));
+  type PrepBatch = { recipe: Recipe; servings: number; eatDates: string[] };
+  const prepByDate = new Map<string, Map<string, PrepBatch>>();
+  for (const meal of prepMeals) {
+    const recipe = data.recipes.find(item => item.id === meal.recipeId);
+    if (!recipe || !meal.prepDate) continue;
+    const batches = prepByDate.get(meal.prepDate) ?? new Map<string, PrepBatch>();
+    const batch = batches.get(recipe.id) ?? { recipe, servings: 0, eatDates: [] };
+    batch.servings += meal.servings;
+    if (!batch.eatDates.includes(meal.date)) batch.eatDates.push(meal.date);
+    batches.set(recipe.id, batch);
+    prepByDate.set(meal.prepDate, batches);
+  }
+  for (const meal of weekMeals) {
+    if (meal.prepDate) continue;
+    const batch = prepByDate.get(meal.date)?.get(meal.recipeId);
+    if (!batch) continue;
+    batch.servings += meal.servings;
+    if (!batch.eatDates.includes(meal.date)) batch.eatDates.push(meal.date);
+  }
   const shopping = [...shoppingForWeek(weekMeals, data.recipes, data.settings.essentials, data.pantry), ...data.manualItems].map(i => ({ ...i, completed: !!data.checked[`${week}|${i.id}`] }));
   const completed = shopping.filter(i => i.completed).length;
   const filteredRecipes = data.recipes.filter(r => (recipeFilter === "all" || r.meal === recipeFilter) && `${r.title} ${r.tags.join(" ")}`.toLowerCase().includes(recipeSearch.toLowerCase()));
@@ -194,7 +214,18 @@ export default function HouseholdApp() {
         <section className="week-hero"><div className="hero-copy"><span className="hero-kicker"><span />RUIMTE VOOR EEN FIJNE WEEK</span><h2>Een plan voor de week.<br /><em>Tijd voor al het andere.</em></h2><p>Begin met een favoriet recept, of vraag je keuken-<br className="desktop-break" />assistent om mee te denken.</p><button className="button primary" onClick={() => setDialog({ kind: "meal", date: week, slot: "dinner" })}><Plus size={17} />Maaltijd plannen<ArrowRight size={16} /></button></div><div className="table-art" aria-hidden="true"><div className="art-napkin" /><div className="art-fork">╎</div><div className="art-plate"><div className="art-food"><span>🌿</span><span>🍋</span><span>🥬</span><span>🍅</span><span>🥑</span></div></div><div className="art-note">een beetje<br /><em>meer samen</em><span>♡</span></div></div></section>
         <div className="stats-row"><div><span className="stat-icon sage"><CookingPot size={20} /></span><div><strong>{weekMeals.length}<small> / 28</small></strong><span>Maaltijden gepland</span></div></div><div><span className="stat-icon sand"><ShoppingBasket size={20} /></span><div><strong>{shopping.length - completed}<small> producten</small></strong><span>Op je boodschappenlijst</span></div></div><div><span className="stat-icon peach"><Users size={20} /></span><div><strong>{data.settings.people}<small> porties</small></strong><span>Elke dag samen aan tafel</span></div></div></div>
         <MenuPlanningPanel data={data} week={week} run={data.menuRuns?.find(run => run.week === week)} busy={busy || chatBusy || (menuBusy && menuRequestWeek !== week)} generating={menuBusy && menuRequestWeek === week} error={menuRequestWeek === week ? menuError : ""} generate={() => void generateMenu()} accept={id => change({ type: "acceptMenuProposal", id })} dismiss={id => change({ type: "dismissMenuProposal", id })} />
-        <section className="planner-section"><div className="section-heading"><div><h2>Wat eten we deze bezorgweek?</h2><p>Een flexibel plan voor elke dag. Pas aan wat je wilt, wanneer je wilt.</p></div><button className="button small" onClick={() => setDialog({ kind: "meal", date: week, slot: "dinner" })}><Plus size={15} />Maaltijd toevoegen</button></div><div className="planner-scroll"><div className="planner-grid"><div className="planner-corner" />{days.map(date => <div className={`day-heading ${date === today ? "today" : ""}`} key={date}><span>{dateLabel(date, { weekday: "short" })}</span><strong>{dateLabel(date, { day: "numeric" })}</strong></div>)}{slots.map(slot => <div className="planner-row" key={slot}><div className="slot-label"><span>{slotIcons[slot]}</span>{mealLabels[slot]}</div>{days.map(date => { const meal = weekMeals.find(m => m.date === date && m.slot === slot); const recipe = data.recipes.find(r => r.id === meal?.recipeId); const imageId = recipe && data.recipeImages?.[recipe.id]?.image_id; const reheat = meal && weekMeals.find(item => item.prepDate === date && item.recipeId === meal.recipeId && item.slot === slot); return <button key={date} className={`meal-cell ${recipe ? `filled ${slot}` : ""}`} onClick={() => setDialog({ kind: "meal", date, slot, meal })} aria-label={`${date} ${mealLabels[slot]}${recipe ? `: ${recipe.title}` : ": maaltijd toevoegen"}`}>{recipe ? <>{imageId ? <img className="meal-photo" src={`/api/recipe-images/${encodeURIComponent(imageId)}`} alt="" loading="lazy" decoding="async" /> : <span className="meal-emoji">{foodIcons[slot]}</span>}<strong>{recipe.title}</strong><small>{meal?.servings} porties · {recipe.minutes} min</small>{meal?.prepDate && <small>Opwarmen · maak {dateLabel(meal.prepDate, { weekday: "long" })}</small>}{reheat && <small>Kook ook voor {dateLabel(reheat.date, { weekday: "long" })}</small>}</> : <Plus size={16} />}</button>; })}</div>)}</div></div><p className="planner-footnote"><Leaf size={14} />Het hoeft niet perfect. Een paar lekkere maaltijden is al een mooi begin.</p></section>
+        <section className="planner-section"><div className="section-heading"><div><h2>Wat eten we deze bezorgweek?</h2><p>Een flexibel plan voor elke dag. Pas aan wat je wilt, wanneer je wilt.</p></div><button className="button small" onClick={() => setDialog({ kind: "meal", date: week, slot: "dinner" })}><Plus size={15} />Maaltijd toevoegen</button></div><div className="planner-scroll"><div className="planner-grid"><div className="planner-corner" />{days.map(date => <div className={`day-heading ${date === today ? "today" : ""}`} key={date}><span>{dateLabel(date, { weekday: "short" })}</span><strong>{dateLabel(date, { day: "numeric" })}</strong></div>)}{prepByDate.size > 0 && <div className="planner-row">
+          <div className="slot-label prep-label">Voorbereiden</div>
+          {days.map(date => {
+            const batches = prepByDate.get(date);
+            return batches ? <section key={date} className="planner-prep-cell" aria-label={`Voorbereiden op ${dateLabel(date, { weekday: "long", day: "numeric", month: "long" })}`}>
+              {[...batches.values()].map(({ recipe, servings, eatDates }) => <button key={recipe.id} type="button" className="planner-prep-recipe" onClick={() => setDialog({ kind: "recipe", recipe })}>
+                <strong>{recipe.title}</strong>
+                <span>{servings} {servings === 1 ? "portie" : "porties"} · voor {eatDates.toSorted().map(day => dateLabel(day, { weekday: "long" })).join(" en ")}</span>
+              </button>)}
+            </section> : <div key={date} aria-hidden="true" />;
+          })}
+        </div>}{slots.map(slot => <div className="planner-row" key={slot}><div className="slot-label"><span>{slotIcons[slot]}</span>{mealLabels[slot]}</div>{days.map(date => { const meal = weekMeals.find(m => m.date === date && m.slot === slot); const recipe = data.recipes.find(r => r.id === meal?.recipeId); const imageId = recipe && data.recipeImages?.[recipe.id]?.image_id; return <button key={date} className={`meal-cell ${recipe ? `filled ${slot}` : ""}`} onClick={() => setDialog({ kind: "meal", date, slot, meal })} aria-label={`${date} ${mealLabels[slot]}${recipe ? `: ${recipe.title}` : ": maaltijd toevoegen"}`}>{recipe ? <>{imageId ? <img className="meal-photo" src={`/api/recipe-images/${encodeURIComponent(imageId)}`} alt="" loading="lazy" decoding="async" /> : <span className="meal-emoji">{foodIcons[slot]}</span>}<strong>{recipe.title}</strong><small>{meal?.servings} porties · {recipe.minutes} min</small>{meal?.prepDate && <small>Opwarmen · maak {dateLabel(meal.prepDate, { weekday: "long" })}</small>}</> : <Plus size={16} />}</button>; })}</div>)}</div></div><p className="planner-footnote"><Leaf size={14} />Het hoeft niet perfect. Een paar lekkere maaltijden is al een mooi begin.</p></section>
         <section className="panel next-step"><div className="little-icon"><ShoppingBasket size={21} /></div><div><h3>Je maaltijden worden je boodschappenlijst.</h3><p>Ingrediënten worden automatisch samengevoegd, rekening houdend met je voorraad.</p></div><button className="text-button inline" onClick={() => setTab("shopping")}>Bekijk de lijst<ArrowRight size={16} /></button></section>
       </>}
       {tab === "recipes" && <>

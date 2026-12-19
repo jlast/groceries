@@ -89,3 +89,27 @@
   .notification-settings fieldset { width: 100%; margin-inline: 0; }
   .meal-photo { height: 34px; }
 }
+
+.prep-label { overflow-wrap: anywhere; }
+.planner-prep-cell {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  min-width: 0;
+  padding: 5px;
+  border-radius: 8px;
+  background: #e6ecdc;
+}
+.planner-prep-recipe {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 7px 5px;
+  border-radius: 5px;
+  background: #f7f9f2;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.planner-prep-recipe:hover, .planner-prep-recipe:focus-visible { background: #fff; }
+.planner-prep-recipe strong { color: #2c4936; font-size: 11px; }
+.planner-prep-recipe span { color: #52674f; font-size: 10px; line-height: 1.4; }
