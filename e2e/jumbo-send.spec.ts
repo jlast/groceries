@@ -24,7 +24,7 @@ for (const cancel of [false, true]) test(cancel ? "cancelling an uncertain match
     }
     if (body.operation === "selectProduct") { expect(body.sku).toBe("milk"); chosen = true; return route.fulfill({ json: { revision: body.revision + 1 } }); }
     expect(body.operation).toBe("syncList"); expect(chosen).toBe(true); sent++;
-    const rows = [tomato, milk].map(product => ({ id: product.sku, sku: product.sku, term: "", completed: false, product }));
+    const rows = [tomato, milk].map(product => ({ id: product.sku, sku: product.sku, term: product.title, completed: false, product }));
     await route.fulfill({ json: { status: "ok", products_only: true, quantities_confirmed: false, activated_first: false, added: rows, updated: [], unchanged: [], shopping_list: { isActive: true, items: rows } } });
   });
   await page.goto("/"); await page.getByRole("button", { name: "Boodschappenlijst" }).first().click();

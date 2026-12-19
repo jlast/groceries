@@ -53,7 +53,9 @@ async function performProductSend(week: string, revision: number) {
   const result = z.object({ status: z.literal("ok"), products_only: z.literal(true), shopping_list: jumboShoppingListSchema, basket_derived_ids: z.array(z.string()).default([]) }).passthrough().parse(await callJumbo("jumbo_sync_products", { items }, signal));
   let after = jumboShoppingListSchema.parse(await callJumbo("jumbo_read_shopping_list", {}, signal));
   const excludedIds = () => new Set([...before.basket_derived_ids, ...result.basket_derived_ids, ...after.basket_derived_ids]);
-  const realRow = (list: typeof before, sku: string) => { const excluded = excludedIds(); return list.items.find(row => row.id && !excluded.has(row.id) && row.sku === sku && !row.term.trim() && !row.completed); };
+  const metadata = new Map(result.shopping_list.items.flatMap(row => row.sku && row.product?.sku === row.sku ? [[row.sku, row.product] as const] : []));
+  for (const product of Object.values(state.jumboProducts ?? {})) if (!metadata.has(product.sku)) metadata.set(product.sku, product);
+  const realRow = (list: typeof before, sku: string) => { const excluded = excludedIds(); return list.items.find(row => row.id && !excluded.has(row.id) && row.sku === sku && row.term.trim() === metadata.get(sku)?.title.trim() && !row.completed); };
   const expectedSkus = [...new Set(items.map(item => item.sku!))];
   for (let attempt = 0; attempt < 3 && (!after.isActive || expectedSkus.some(sku => !realRow(after, sku))); attempt++) {
     signal.throwIfAborted(); await new Promise(resolve => setTimeout(resolve, 300 * (attempt + 1)));
@@ -65,16 +67,17 @@ async function performProductSend(week: string, revision: number) {
     throw new Error(`Jumbo geeft ${names.length ? names.join(", ") : "de actieve boodschappenlijst"} niet onafhankelijk terug als boodschappenlijstproduct. De verzending is niet bevestigd. Ververs de Jumbo-lijst om de actuele inhoud te zien.`);
   }
   const verification = { checked_at: new Date().toISOString(), source: "jumbo-shopping-list" as const, products: expectedSkus.map(sku => {
-    const product = Object.values(state.jumboProducts ?? {}).find(item => item.sku === sku)!;
+    const product = metadata.get(sku)!;
     const previouslyPresent = before.isActive && !!realRow(before, sku);
     const previouslyListed = before.items.some(row => row.sku === sku && !excludedIds().has(row.id ?? ""));
     return { sku, title: product.title, before_present: previouslyPresent, after_present: true,
       action: previouslyPresent ? "unchanged" as const : previouslyListed ? "updated" as const : "added" as const,
       requirements: demands.filter(({ key }) => state.jumboProducts![key].sku === sku).map(({ ingredient }) => ingredient) };
   }) };
-  const records = verification.products.map(product => ({ id: realRow(after, product.sku)!.id!, term: "", sku: product.sku, action: product.action }));
-  const metadata = new Map(result.shopping_list.items.flatMap(row => row.sku && row.product?.sku === row.sku ? [[row.sku, row.product] as const] : []));
-  for (const product of Object.values(state.jumboProducts ?? {})) if (!metadata.has(product.sku)) metadata.set(product.sku, product);
+  const records = verification.products.map(product => {
+    const row = realRow(after, product.sku)!;
+    return { id: row.id!, term: row.term, sku: product.sku, action: product.action };
+  });
   notify("list_ready", week, `${verification.products.length} gekozen producten zijn na verzending teruggelezen in de actieve Jumbo-lijst:\n\n${verification.products.map(product => `• ${product.title}`).join("\n")}\n\nDe productcodes zijn gecontroleerd via de Jumbo-API. Aantallen en verpakkingen zijn daarmee niet bevestigd. Controleer je lijst bij Jumbo, kies een beschikbaar bezorgmoment en rond de bestelling zelf af. Weektable heeft geen bestelling geplaatst.`);
   return { ...result, added: records.filter(row => row.action === "added"), updated: records.filter(row => row.action === "updated"), unchanged: records.filter(row => row.action === "unchanged"), verification,
     shopping_list: { ...after, basket_derived_ids: [...excludedIds()], items: after.items.map(row => ({ ...row, product: row.product ?? metadata.get(row.sku ?? "") ?? null })) } };

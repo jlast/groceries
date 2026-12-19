@@ -26,7 +26,13 @@ const server = createServer(async (req, res) => {
     else if (name === "jumbo_read_shopping_list") data = { isActive: true, items: structuredClone(rows), basket_derived_ids: basketIds, basket_checked: true };
     else {
       assert.equal(name, "jumbo_sync_products"); writes++; assert.ok(args.items.every((item: { sku?: string }) => !!item.sku));
-      for (const item of args.items) if (!(omitTomato && item.sku === "tomato") && !rows.some(row => row.sku === item.sku && !basketIds.includes(row.id))) rows.push({ id: `list-${item.sku}`, sku: item.sku, term: "", completed: false });
+      for (const item of args.items) {
+        if (omitTomato && item.sku === "tomato") continue;
+        const product = [milk, tomato].find(product => product.sku === item.sku)!;
+        const existing = rows.find(row => row.sku === item.sku && !basketIds.includes(row.id));
+        if (existing) existing.term = product.title;
+        else rows.push({ id: `list-${item.sku}`, sku: item.sku, term: product.title, completed: false });
+      }
       // Deliberately incorrect MCP counters: the API service must use its own before/after evidence.
       data = { status: "ok", products_only: true, added: [], updated: [], unchanged: args.items, basket_derived_ids: basketIds, shopping_list: { isActive: true, items: structuredClone(rows) } };
     }
@@ -71,7 +77,7 @@ test("a claimed success missing a requested SKU in independent reads is rejected
 });
 test("only products actually present before sending count as already present", async () => {
   updateState(readState().revision, state => { state.jumboProducts = { "melk|ml": milk, "snoeptomaten|g": tomato }; });
-  rows = [{ id: "old-milk", sku: "milk", term: "", completed: false }];
+  rows = [{ id: "old-milk", sku: "milk", term: milk.title, completed: false }];
   const result = await sendProductList("2026-12-10", readState().revision);
   assert.equal(result.unchanged.length, 1); assert.equal(result.added.length, 1);
   assert.equal(result.verification.products.find(product => product.sku === "tomato")?.before_present, false);
