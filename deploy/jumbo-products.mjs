@@ -72,23 +72,17 @@ export async function fillBasket(client, input, signal) {
   const data = await client.executeGraphql(`mutation BasketPageAddBasketItems($input: AddBasketLinesInput!) {
     addBasketLines(input: $input) {
       __typename
-      ... on Basket { id }
-      ... on BasketError { reason }
     }
   }`, { input: { lines: missing, type: "ECOMMERCE" } }, "JUMBO_WEB-basket");
-  const result = data?.addBasketLines;
-  if (result?.__typename === "BasketError") {
-    const reason = typeof result.reason === "string" && /^[A-Z0-9_]{1,60}$/.test(result.reason) ? ` (${result.reason})` : "";
-    throw new Error(`Jumbo heeft het aanvullen van het online mandje geweigerd${reason}.`);
-  }
-  if (result?.__typename !== "Basket" || typeof result.id !== "string" || !result.id || (before.id && result.id !== before.id)) throw new Error("Jumbo heeft het bijgewerkte winkelmandje niet bevestigd.");
-  let after;
+  const outcome = data?.addBasketLines?.__typename;
+  if (typeof outcome !== "string" || !/^\w{1,80}$/.test(outcome)) throw new Error("Jumbo gaf geen herkenbaar antwoord op het aanvullen van het mandje.");
+  if (/error|fail/i.test(outcome)) throw new Error(`Jumbo heeft het aanvullen van het online mandje geweigerd (${outcome}).`);
   for (let attempt = 0; attempt < 4; attempt++) {
     signal?.throwIfAborted();
     if (attempt) await new Promise(resolve => setTimeout(resolve, 250 * attempt));
-    after = await client.getBasket();
+    const after = await client.getBasket();
     const actual = quantities(after);
-    if (after.id === result.id && lines.every(line => (actual.get(line.sku) ?? 0) >= line.quantity)) {
+    if (after.id && (!before.id || after.id === before.id) && lines.every(line => (actual.get(line.sku) ?? 0) >= line.quantity)) {
       return { basket: after, added: missing.reduce((total, line) => total + line.quantity, 0) };
     }
   }
