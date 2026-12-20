@@ -9,7 +9,7 @@ import { ArrowDown, ArrowRight, BookOpen, CalendarDays, Check, CheckCheck, Circl
 import type { State } from "@/lib/db";
 import type { Action } from "@/lib/actions";
 import type { Ingredient, Meal, Recipe } from "@/lib/schema";
-import { ingredientKey, plusDays, shoppingForWeek } from "@/lib/planning";
+import { ingredientKey, plusDays, weekShopping } from "@/lib/planning";
 import { deliveryWeekStart, localDateTime, weekday } from "@/lib/delivery";
 import type { MenuRun } from "@/lib/menu-schema";
 import { MenuPlanningPanel } from "./menu-planning-panel";
@@ -223,7 +223,7 @@ export default function HouseholdApp() {
     batch.servings += meal.servings;
     if (!batch.eatDates.includes(meal.date)) batch.eatDates.push(meal.date);
   }
-  const shopping = [...shoppingForWeek(weekMeals, data.recipes, data.settings.essentials, data.pantry), ...data.manualItems].map(i => ({ ...i, completed: !!data.checked[`${week}|${i.id}`] }));
+  const shopping = weekShopping(data, week);
   const completed = shopping.filter(i => i.completed).length;
   const scheduledRecipeMeals = blockedRecipeId
     ? data.meals.filter(meal => meal.recipeId === blockedRecipeId).toSorted((a, b) => a.date.localeCompare(b.date) || slots.indexOf(a.slot) - slots.indexOf(b.slot))
@@ -321,7 +321,7 @@ export default function HouseholdApp() {
           </div></article>)}<button className="new-recipe-card" onClick={() => setDialog({ kind: "recipe" })}><span><Plus size={25} /></span><strong>Een nieuwe favoriet?</strong><small>Voeg je eigen recept toe</small></button></div>
       </>}
       {tab === "shopping" && <div className="shopping-layout"><div>
-        <EssentialsForm items={data.settings.essentials} revision={data.revision} save={save} busy={busy} />
+        <EssentialsForm items={data.settings.essentials} rotations={data.weeklyRotations ?? []} revision={data.revision} save={save} busy={busy} />
         <section className="panel shopping-panel">
           <div className="section-heading">
             <div><h2>Ingrediënten voor deze week</h2>{completed > 0 && <p>{completed} afgevinkt</p>}</div>

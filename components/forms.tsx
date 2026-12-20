@@ -1,12 +1,12 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { Plus, Trash2, X } from "lucide-react";
-import { capitalizeIngredient, numberRecipeSteps, type Ingredient, type Recipe, type RecipeIngredient, type Settings } from "@/lib/schema";
+import { capitalizeIngredient, numberRecipeSteps, type Ingredient, type Recipe, type RecipeIngredient, type Settings, type WeeklyRotation, weeklyRotationSchema } from "@/lib/schema";
 import type { Action } from "@/lib/actions";
 import { dayLabels, mealLabels, unitLabels } from "@/lib/locale";
 
 export const units = ["g", "kg", "ml", "l", "pcs", "tsp", "tbsp"] as const;
-export function IngredientRows({ value, onChange, recipe = false }: { value: RecipeIngredient[]; onChange: (value: RecipeIngredient[]) => void; recipe?: boolean }) {
+export function IngredientRows({ value, onChange, recipe = false, addLabel = "Ingrediënt toevoegen" }: { value: RecipeIngredient[]; onChange: (value: RecipeIngredient[]) => void; recipe?: boolean; addLabel?: string }) {
   const updateIngredient = (index: number, patch: Partial<RecipeIngredient>) => onChange(value.map((item, i) => i === index ? { ...item, ...patch } : item));
   return <div className="ingredient-rows">
     {value.map((item, index) => <div className={recipe ? "ingredient-row recipe-ingredient-row" : "ingredient-row"} key={index} role={recipe ? "group" : undefined} aria-label={recipe ? item.name || `Nieuw ingrediënt ${index + 1}` : undefined}>
@@ -16,7 +16,7 @@ export function IngredientRows({ value, onChange, recipe = false }: { value: Rec
       <button type="button" className="icon-button" aria-label={`Ingrediënt ${index + 1} verwijderen`} onClick={() => onChange(value.filter((_, i) => i !== index))}><Trash2 size={16} /></button>
       {recipe && <label className="checkbox-label ingredient-stock"><input type="checkbox" checked={!!item.inStock} aria-label={`Standaard in huis: ${item.name || `ingrediënt ${index + 1}`}`} onChange={event => updateIngredient(index, { inStock: event.target.checked })} />Standaard in huis</label>}
     </div>)}
-    <button type="button" className="text-button inline" onClick={() => onChange([...value, { name: "", amount: 1, unit: "pcs" }])}><Plus size={15} />Ingrediënt toevoegen</button>
+    <button type="button" className="text-button inline" onClick={() => onChange([...value, { name: "", amount: 1, unit: "pcs" }])}><Plus size={15} />{addLabel}</button>
   </div>;
 }
 export function Modal({ title, children, close, recipe = false, variant }: { title: string; children: React.ReactNode; close: () => void; recipe?: boolean; variant?: "cooking" | "assistant" }) {
@@ -48,16 +48,52 @@ const commonTimeZones = [
 ];
 const otherTimeZones = (Intl.supportedValuesOf?.("timeZone") ?? []).filter(zone => !commonTimeZones.some(([value]) => value === zone));
 
-export function EssentialsForm({ items, revision, save, busy }: { items: Ingredient[]; revision: number; save: (action: Action, revision?: number) => Promise<number | undefined>; busy: boolean }) {
-  const [draft, setDraft] = useState<{ items: Ingredient[]; revision: number } | null>(null);
+export function EssentialsForm({ items, rotations, revision, save, busy }: { items: Ingredient[]; rotations: WeeklyRotation[]; revision: number; save: (action: Action, revision?: number) => Promise<number | undefined>; busy: boolean }) {
+  const [draft, setDraft] = useState<{ items: Ingredient[]; rotations: WeeklyRotation[]; revision: number } | null>(null);
+  const [validation, setValidation] = useState("");
+  const draftItems = draft?.items ?? items;
+  const draftRotations = draft?.rotations ?? rotations;
+
+  function update(patch: { items?: Ingredient[]; rotations?: WeeklyRotation[] }) {
+    setValidation("");
+    setDraft({ items: draftItems, rotations: draftRotations, revision: draft?.revision ?? revision, ...patch });
+  }
+
   return <details className="panel essentials-panel">
     <summary>Altijd op de lijst</summary>
     <form className="stack-form essentials-form" onSubmit={async event => {
       event.preventDefault();
-      if (draft && await save({ type: "essentials", items: draft.items }, draft.revision) !== undefined) setDraft(null);
+      if (!draft) return;
+      for (const group of draft.rotations) {
+        const result = weeklyRotationSchema.safeParse(group);
+        if (!result.success) {
+          setValidation(group.items.length ? result.error.issues[0].message : "Voeg minstens één product toe aan elke wisselgroep.");
+          return;
+        }
+      }
+      if (await save({ type: "essentials", items: draft.items, rotations: draft.rotations }, draft.revision) !== undefined) setDraft(null);
     }}>
       <p className="form-note">Deze producten komen elke week op je boodschappenlijst. Je voorraad wordt ervan afgetrokken.</p>
-      <IngredientRows value={draft?.items ?? items} onChange={next => setDraft({ items: next, revision: draft?.revision ?? revision })} />
+      <IngredientRows value={draftItems} onChange={next => update({ items: next })} />
+      <section className="weekly-rotations" aria-labelledby="weekly-rotations-title">
+        <h3 id="weekly-rotations-title">Wisselgroepen</h3>
+        <p className="form-note">Weektable kiest elke bezorgweek het ingestelde aantal uit elke groep.</p>
+        {draftRotations.map((group, index) => {
+          const label = `Wisselgroep ${index + 1}`;
+          const updateGroup = (patch: Partial<WeeklyRotation>) => update({ rotations: draftRotations.map(item => item.id === group.id ? { ...item, ...patch } : item) });
+          return <fieldset className="weekly-rotation" key={group.id}>
+            <legend>{group.name.trim() || label}</legend>
+            <div className="form-grid weekly-rotation-fields">
+              <label>Naam<input value={group.name} onChange={event => updateGroup({ name: event.target.value })} placeholder="Bijv. Fruit" maxLength={50} required /></label>
+              <label>Aantal per week<input type="number" value={group.count || ""} onChange={event => updateGroup({ count: Number(event.target.value) })} min={1} max={Math.max(1, group.items.length)} required /></label>
+            </div>
+            <IngredientRows value={group.items} onChange={next => updateGroup({ items: next })} addLabel="Productoptie toevoegen" />
+            <button type="button" className="text-button inline weekly-rotation-remove" aria-label={`${group.name.trim() || label} verwijderen`} onClick={() => update({ rotations: draftRotations.filter(item => item.id !== group.id) })}><Trash2 size={15} />Groep verwijderen</button>
+          </fieldset>;
+        })}
+        <button type="button" className="button" disabled={draftRotations.length >= 10} onClick={() => update({ rotations: [...draftRotations, { id: crypto.randomUUID(), name: "", count: 1, items: [] }] })}><Plus size={15} />Wisselgroep toevoegen</button>
+      </section>
+      {validation && <p className="error" role="alert">{validation}</p>}
       <button type="submit" className="button primary" disabled={!draft || busy}>Vaste boodschappen opslaan</button>
     </form>
   </details>;

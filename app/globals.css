@@ -65,6 +65,13 @@
 .essentials-form .ingredient-row :is(input, select) { min-height: 44px; font-size: 16px; }
 .essentials-form .ingredient-row .icon-button { min-width: 44px; min-height: 44px; }
 .essentials-form .ingredient-rows > .text-button { min-height: 44px; font-size: 14px; }
+.weekly-rotations { display: grid; justify-items: start; gap: 10px; padding-top: 16px; border-top: 1px solid var(--border); }
+.weekly-rotations h3 { font: 400 21px/1.2 var(--serif); }
+.weekly-rotation { min-width: 0; width: 100%; margin: 0; padding: 8px; border: 1px solid var(--border); border-radius: 8px; }
+.weekly-rotation legend { padding-inline: 5px; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.weekly-rotation-fields { align-items: end; grid-template-columns: minmax(0, 1fr) minmax(0, 112px); gap: 8px; }
+.weekly-rotation-remove { min-height: 44px; }
+
 
 .meal-photo {
   display: block;

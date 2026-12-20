@@ -1,12 +1,12 @@
 import { z } from "zod";
-import { formatRecipeContent, ingredientSchema, mealSchema, recipeSchema, settingsSchema } from "./schema";
+import { formatRecipeContent, ingredientSchema, mealSchema, recipeSchema, settingsSchema, weeklyRotationSchema } from "./schema";
 import { newId, updateState } from "./db";
 import { localDateTime, menuProfile } from "./delivery";
 import { menuProposalSchema } from "./menu-schema";
 
 export const actionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("settings"), settings: settingsSchema.partial({ essentials: true }) }),
-  z.object({ type: z.literal("essentials"), items: settingsSchema.shape.essentials }),
+  z.object({ type: z.literal("essentials"), items: settingsSchema.shape.essentials, rotations: z.array(weeklyRotationSchema).max(10).optional() }),
   z.object({ type: z.literal("recipe"), recipe: recipeSchema }),
   z.object({ type: z.literal("deleteRecipe"), id: z.string() }),
   z.object({ type: z.literal("meal"), meal: mealSchema }),
@@ -34,7 +34,10 @@ export function applyAction(revision: number, rawAction: unknown) {
         };
         break;
       }
-      case "essentials": state.settings.essentials = action.items; break;
+      case "essentials":
+        state.settings.essentials = action.items;
+        if (action.rotations !== undefined) state.weeklyRotations = action.rotations;
+        break;
       case "recipe": {
         const index = state.recipes.findIndex(item => item.id === action.recipe.id);
         if (action.recipe.id && index < 0) throw new Error("Dit recept bestaat niet meer.");

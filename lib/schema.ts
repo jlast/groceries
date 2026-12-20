@@ -19,6 +19,16 @@ export const ingredientSchema = z.object({
   amount: z.number().positive().max(100000),
   unit: z.enum(["g", "kg", "ml", "l", "pcs", "tsp", "tbsp"]),
 });
+export const weeklyRotationSchema = z.object({
+  id: z.uuid(),
+  name: z.string().trim().min(1).max(50),
+  count: z.number().int().min(1),
+  items: z.array(ingredientSchema).min(1).max(40),
+}).refine(group => group.count <= group.items.length, {
+  path: ["count"], message: "Kies hoogstens zoveel producten als er in de groep staan.",
+}).refine(group => new Set(group.items.map(item => ingredientNameKey(item.name))).size === group.items.length, {
+  path: ["items"], message: "Zet elk product één keer in de wisselgroep.",
+});
 const recipeIngredientSchema = ingredientSchema.extend({ inStock: z.boolean().nullable().optional() });
 export const recipeSchema = z.object({
   id: z.string().optional(),
@@ -55,6 +65,7 @@ export const mealSchema = z.object({
   servings: z.number().int().min(1).max(50),
 });
 export type Ingredient = z.infer<typeof ingredientSchema>;
+export type WeeklyRotation = z.infer<typeof weeklyRotationSchema>;
 export type RecipeIngredient = z.infer<typeof recipeIngredientSchema>;
 export type Recipe = z.infer<typeof recipeSchema> & { id: string };
 export type Settings = z.infer<typeof settingsSchema>;

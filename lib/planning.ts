@@ -1,4 +1,5 @@
-import type { Ingredient, Meal, PantryItem, Recipe, Settings, ShoppingItem } from "./schema";
+import type { Ingredient, Meal, PantryItem, Recipe, Settings, ShoppingItem, WeeklyRotation } from "./schema";
+import type { State } from "./db";
 
 const conversion: Record<Ingredient["unit"], [Ingredient["unit"], number]> = {
   g: ["g", 1], kg: ["g", 1000], ml: ["ml", 1], l: ["ml", 1000], pcs: ["pcs", 1], tsp: ["tsp", 1], tbsp: ["tbsp", 1],
@@ -7,7 +8,9 @@ export function ingredientKey(item: Ingredient) {
   return `${item.name.trim().toLowerCase().replace(/\s+/g, " ")}|${conversion[item.unit][0]}`;
 }
 export function amountInBase(item: Ingredient) { return item.amount * conversion[item.unit][1]; }
-export function shoppingForWeek(meals: Meal[], recipes: Recipe[], essentials: Settings["essentials"], pantry: PantryItem[]): ShoppingItem[] {
+export function shoppingForWeek(meals: Meal[], recipes: Recipe[], essentials: Settings["essentials"], pantry: PantryItem[],
+  rotation?: { week: string; groups: WeeklyRotation[] },
+): ShoppingItem[] {
   const items = new Map<string, ShoppingItem>();
   const add = (ingredient: Ingredient, multiplier: number, source: string) => {
     const key = ingredientKey(ingredient);
@@ -24,6 +27,14 @@ export function shoppingForWeek(meals: Meal[], recipes: Recipe[], essentials: Se
     }
   }
   for (const item of essentials) add(item, 1, "Vaste weekboodschap");
+  if (rotation) {
+    const weekIndex = Math.floor(Date.parse(rotation.week) / (7 * 86400000));
+    for (const group of rotation.groups) {
+      const total = group.items.length;
+      const start = ((weekIndex * group.count % total) + total) % total;
+      for (let offset = 0; offset < group.count; offset++) add(group.items[(start + offset) % total], 1, `Wisselgroep · ${group.name}`);
+    }
+  }
   for (const item of pantry) {
     const current = items.get(ingredientKey(item));
     if (current) current.amount = Math.max(0, current.amount - amountInBase(item));
@@ -32,6 +43,12 @@ export function shoppingForWeek(meals: Meal[], recipes: Recipe[], essentials: Se
     const amount = Math.round(i.amount * 100) / 100;
     return { ...i, id: `${i.id}:${amount}`, amount };
   }).sort((a, b) => a.name.localeCompare(b.name));
+}
+export function weekShopping(state: Pick<State, "meals" | "recipes" | "settings" | "pantry" | "manualItems" | "checked" | "weeklyRotations">, week: string) {
+  const end = plusDays(week, 7);
+  const meals = state.meals.filter(meal => meal.date >= week && meal.date < end);
+  const generated = shoppingForWeek(meals, state.recipes, state.settings.essentials, state.pantry, { week, groups: state.weeklyRotations ?? [] });
+  return [...generated, ...state.manualItems].map(item => ({ ...item, completed: !!state.checked[`${week}|${item.id}`] }));
 }
 export function monday(date = new Date()) {
   const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));

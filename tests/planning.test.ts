@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { shoppingForWeek } from "../lib/planning";
-import { formatAiRecipeContent, formatRecipeContent, mealSchema } from "../lib/schema";
-import type { Recipe } from "../lib/schema";
+import { plusDays, shoppingForWeek, weekShopping } from "../lib/planning";
+import { formatAiRecipeContent, formatRecipeContent, mealSchema, weeklyRotationSchema } from "../lib/schema";
+import type { Recipe, WeeklyRotation } from "../lib/schema";
+import { defaultSettings } from "../lib/seed";
 
 const recipe: Recipe = { id: "soup", title: "Soup", meal: "dinner", servings: 2, minutes: 20, ingredients: [{ name: "Carrots", amount: 0.5, unit: "kg" }, { name: "Milk", amount: 250, unit: "ml" }], instructions: "Cook.", tags: [] };
 test("scales servings, converts compatible units, aggregates essentials and subtracts pantry", () => {
@@ -50,4 +51,31 @@ test("AI defaults pantry seasonings without excluding fresh herbs or overriding 
   ];
   const generated = formatAiRecipeContent({ ...recipe, ingredients }, [{ name: "komijn", amount: 1, unit: "tsp" }]);
   assert.deepEqual(generated.ingredients.filter(item => item.inStock).map(item => item.name), ["Gerookt Paprikapoeder", "Oregano"]);
+});
+
+test("weekly groups pick a stable count and rotate through the options before repeating", () => {
+  const week = "2026-12-17";
+  const fruit: WeeklyRotation = {
+    id: "00000000-0000-4000-8000-000000000001",
+    name: "Fruit",
+    count: 2,
+    items: ["Appels", "Peren", "Bananen", "Druiven"].map(name => ({ name, amount: 3, unit: "pcs" })),
+  };
+  const basics = [{ name: "Melk", amount: 1, unit: "l" as const }];
+  const select = (start: string) => shoppingForWeek([], [], basics, [], { week: start, groups: [fruit] });
+  const first = select(week);
+  const second = select(plusDays(week, 7));
+  const names = (list: typeof first) => list.filter(item => item.sources.includes("Wisselgroep · Fruit")).map(item => item.name);
+  assert.equal(names(first).length, 2);
+  assert.equal(names(second).length, 2);
+  assert.deepEqual(new Set([...names(first), ...names(second)]), new Set(fruit.items.map(item => item.name)));
+  assert.deepEqual(select(week), first);
+  assert.deepEqual(select(plusDays(week, 14)), first);
+  assert.ok(first.some(item => item.name === "Melk"));
+  const state = { meals: [], recipes: [], settings: { ...defaultSettings, essentials: basics }, manualItems: [], checked: {}, weeklyRotations: [fruit],
+    pantry: [{ name: names(first)[0], amount: 3, unit: "pcs" as const, id: "pantry-fruit" }],
+  };
+  assert.deepEqual(names(weekShopping(state, week)), [names(first)[1]]);
+  assert.equal(weeklyRotationSchema.safeParse({ ...fruit, count: 5 }).success, false);
+  assert.equal(weeklyRotationSchema.safeParse({ ...fruit, items: [fruit.items[0], { ...fruit.items[0], name: " APPels " }] }).success, false);
 });

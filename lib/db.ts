@@ -3,8 +3,8 @@ import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { defaultSettings, legacyStarterRecipes, starterRecipes } from "./seed";
-import { shoppingForWeek, plusDays } from "./planning";
-import type { Meal, PantryItem, Recipe, Settings, ShoppingItem } from "./schema";
+export { weekShopping } from "./planning";
+import type { Meal, PantryItem, Recipe, Settings, ShoppingItem, WeeklyRotation } from "./schema";
 import type { JumboProduct } from "./jumbo-products";
 import type { MenuProposal, MenuRun } from "./menu-schema";
 
@@ -48,6 +48,7 @@ export type State = {
   manualItems: ShoppingItem[]; checked: Record<string, boolean>;
   lastPreparation: { at: string; week: string; source: string } | null;
   jumboProducts?: Record<string, JumboProduct>;
+  weeklyRotations?: WeeklyRotation[];
   menuProposals?: MenuProposal[];
 };
 export function readState(): State & { revision: number } {
@@ -64,11 +65,6 @@ export function updateState(revision: number, mutate: (state: State) => void) {
   const result = db().prepare("UPDATE state SET data=?, revision=revision+1 WHERE id=1 AND revision=?").run(JSON.stringify(data), revision);
   if (!result.changes) throw new ConflictError();
   return readState();
-}
-export function weekShopping(state: State, week: string) {
-  const end = plusDays(week, 7);
-  const generated = shoppingForWeek(state.meals.filter(m => m.date >= week && m.date < end), state.recipes, state.settings.essentials, state.pantry);
-  return [...generated, ...state.manualItems].map(i => ({ ...i, completed: !!state.checked[`${week}|${i.id}`] }));
 }
 type ChatRecipeProposal = { recipe: Omit<Recipe, "id">; request: string };
 
