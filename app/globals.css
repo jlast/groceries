@@ -218,6 +218,10 @@
 .assistant-modal .chat-panel { flex: 1; position: relative; inset: auto; width: 100%; height: auto; min-height: 0; border: 0; box-shadow: none; }
 .assistant-modal .chat-messages { min-height: 0; }
 .chat-recipe-alternative { margin-top: 8px; font-size: 14px; }
+.chat-recipe-context { display: flex; align-items: center; gap: 8px; padding: 10px 18px; border-bottom: 1px solid var(--border); background: #eef1e8; font-size: 14px; color: #355742; }
+.chat-recipe-context svg { flex: none; }
+.chat-recipe-context span { overflow-wrap: anywhere; }
+
 .assistant-modal .chat-bubble, .assistant-modal .chat-suggestions button, .assistant-modal .chat-composer textarea { font-size: 16px; line-height: 1.5; }
 .assistant-modal .chat-composer form > div { justify-content: flex-end; }
 .assistant-modal .send-button { min-width: 44px; min-height: 44px; }

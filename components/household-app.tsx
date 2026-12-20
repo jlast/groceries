@@ -24,7 +24,7 @@ import { jumboShoppingListSchema, type JumboShoppingList } from "@/lib/jumbo-syn
 import { JumboProductPicker } from "./jumbo-product-picker";
 
 type Tab = "today" | "week" | "recipes" | "shopping" | "household";
-type AppState = State & { revision: number; member: { id: string; name: string }; members: { id: string; name: string }[]; messages: { id: number; role: string; content: string; canSuggestAlternative?: boolean }[]; aiConfigured: boolean; aiModel: string; usage: { input: number; output: number }; aiLimits: { input: number; output: number }; menuRuns?: MenuRun[]; recipeImages?: Record<string, RecipeImage>; imageUsage?: { count: number; limit: number } };
+type AppState = State & { revision: number; member: { id: string; name: string }; members: { id: string; name: string }[]; messages: { id: number; role: string; content: string; canSuggestAlternative?: boolean; recipeId?: string | null }[]; aiConfigured: boolean; aiModel: string; usage: { input: number; output: number }; aiLimits: { input: number; output: number }; menuRuns?: MenuRun[]; recipeImages?: Record<string, RecipeImage>; imageUsage?: { count: number; limit: number } };
 type JumboStatus = { connected: boolean; configured: boolean; tools: string[] };
 type JumboOperation = { operation: "basket" | "list" } | { operation: "search"; query: string } | { operation: "syncBasket"; week: string; revision: number };
 type Dialog = { kind: "recipe"; recipe?: Recipe } | { kind: "recipeActions"; recipe: Recipe } | { kind: "meal"; date: string; slot: Meal["slot"]; meal?: Meal } | { kind: "item"; pantry: boolean } | null;
@@ -50,6 +50,7 @@ export default function HouseholdApp() {
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [cooking, setCooking] = useState<{ meal: CookingMeal; step: number } | null>(null);
   const [chatOpen, setChatOpen] = useState(false), [chatText, setChatText] = useState(""), [chatBusy, setChatBusy] = useState(false), [chatError, setChatError] = useState("");
+  const [chatRecipeId, setChatRecipeId] = useState<string | null>(null);
   const [recipeSearch, setRecipeSearch] = useState(""), [recipeFilter, setRecipeFilter] = useState("all");
   const [jumbo, setJumbo] = useState<JumboStatus | null>(null), [jumboError, setJumboError] = useState(""), [jumboBusy, setJumboBusy] = useState(false), [jumboResult, setJumboResult] = useState<unknown>(null), [productQuery, setProductQuery] = useState("");
   const [basket, setBasket] = useState<JumboBasketData | null>(null), [jumboOperationType, setJumboOperationType] = useState<JumboOperation["operation"] | null>(null);
@@ -94,7 +95,7 @@ export default function HouseholdApp() {
     if (!chatOpen) return;
     const frame = requestAnimationFrame(() => { const messages = chatMessages.current; if (messages) messages.scrollTop = messages.scrollHeight; });
     return () => cancelAnimationFrame(frame);
-  }, [chatOpen, data?.messages.length, chatBusy]);
+  }, [chatOpen, chatRecipeId, data?.messages.length, chatBusy]);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(""), 5000); return () => clearTimeout(timer); }, [notice]);
   useEffect(() => { if (jumboOperationType === "basket" && (basket || jumboError)) basketRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }, [basket, jumboError, jumboOperationType]);
 
@@ -111,7 +112,7 @@ export default function HouseholdApp() {
     if (!text.trim() || !data || chatBusy) return;
     setChatBusy(true); setChatError("");
     if (alternativeTo === undefined) setChatText("");
-    try { await request("/api/chat", { text, week, revision: data.revision, alternativeTo }); await refresh(); }
+    try { await request("/api/chat", { text, week, revision: data.revision, alternativeTo, recipeId: chatRecipeId ?? undefined }); await refresh(); }
     catch (e) { setChatError(e instanceof Error ? e.message : "Chatten is niet gelukt."); if (alternativeTo === undefined) setChatText(text); await refresh().catch(() => {}); }
     finally { setChatBusy(false); }
   }
@@ -194,12 +195,16 @@ export default function HouseholdApp() {
     setCooking(null);
     window.scrollTo(0, 0);
   }
-  function openAssistant(prompt?: string) {
-    if (prompt) setChatText(prompt);
+  function openAssistant(prompt?: string, recipeId?: string) {
+    if (prompt || chatRecipeId) setChatText(prompt ?? "");
+    setChatError("");
+    setChatRecipeId(recipeId ?? null);
     setChatOpen(true);
   }
 
   if (!data) return <main className="loading-screen"><span className="brand"><Leaf />weektable.</span>{error ? <><p className="error">{error}</p><button className="button" onClick={() => refresh().catch(e => setError(e.message))}>Opnieuw proberen</button></> : <LoaderCircle className="spin" />}</main>;
+  const chatRecipe = data.recipes.find(recipe => recipe.id === chatRecipeId);
+  const chatHistory = chatRecipeId ? data.messages.filter(message => message.recipeId === chatRecipeId) : data.messages;
   const days = Array.from({ length: 7 }, (_, i) => plusDays(week, i));
   const today = localDateTime(new Date(), data.settings.timezone).date;
   const weekMeals = data.meals.filter(m => days.includes(m.date));
@@ -368,9 +373,10 @@ export default function HouseholdApp() {
       {tab === "household" && <button className="button" onClick={async () => { try { await request("/api/auth", { mode: "logout" }); location.reload(); } catch (failure) { setError((failure as Error).message); } }}><LogOut size={17} />Uitloggen</button>}
     </main></div>
     {chatOpen && <Modal title="Je keukenassistent" close={() => setChatOpen(false)} variant="assistant"><div className="chat-panel">
+      {chatRecipe && <p className="chat-recipe-context"><BookOpen size={16} aria-hidden="true" /><span>Je bewerkt <strong>{chatRecipe.title}</strong></span></p>}
       <div className="chat-messages" ref={chatMessages}>
-        {!data.messages.length && <><div className="chat-suggestions">{["Bekijk mijn opgeslagen Jumbo-lijstjes", "Bedenk een snelle vegetarische maaltijd voor twee", "Wat kan ik koken met mijn voorraad?"].map(text => <button key={text} onClick={() => setChatText(text)}>{text}<ArrowRight size={13} /></button>)}</div></>}
-        {data.messages.map(message => <div className={`chat-message ${message.role}`} key={message.id}><span className="message-author">{message.role === "assistant" ? "WEEKTABLE" : "JIJ"}</span><div className={`chat-bubble ${message.role}`}>{message.content}</div>
+        {!chatRecipeId && !chatHistory.length && <><div className="chat-suggestions">{["Bekijk mijn opgeslagen Jumbo-lijstjes", "Bedenk een snelle vegetarische maaltijd voor twee", "Wat kan ik koken met mijn voorraad?"].map(text => <button key={text} onClick={() => setChatText(text)}>{text}<ArrowRight size={13} /></button>)}</div></>}
+        {chatHistory.map(message => <div className={`chat-message ${message.role}`} key={message.id}><span className="message-author">{message.role === "assistant" ? "WEEKTABLE" : "JIJ"}</span><div className={`chat-bubble ${message.role}`}>{message.content}</div>
           {message.canSuggestAlternative && <button type="button" className="button chat-recipe-alternative" disabled={chatBusy || !data.aiConfigured} onClick={() => void sendChat("Bedenk iets anders", message.id)}>Bedenk iets anders</button>}
         </div>)}{chatBusy && <div className="chat-bubble assistant thinking"><LoaderCircle size={15} className="spin" />Even meedenken…</div>}{chatError && <div className="chat-error" role="alert">{chatError}</div>}
       </div><div className="chat-composer">{!data.aiConfigured && <div className="chat-config-note"><span className="connection-dot" />Voeg een API-sleutel toe om te chatten.<button onClick={() => navigate("household")}>Instellingen</button></div>}
@@ -406,7 +412,7 @@ export default function HouseholdApp() {
     </Modal>}
     {dialog && dialog.kind !== "recipeActions" && <Modal recipe={dialog.kind === "recipe"} title={dialog.kind === "recipe" ? dialog.recipe ? "Recept bewerken" : "Nieuw recept" : dialog.kind === "meal" ? "Maaltijd plannen" : dialog.pantry ? "Voorraad toevoegen" : "Product toevoegen"} close={() => setDialog(null)}>
       {error && <p className="error" role="alert">{error}</p>}{dialog.kind === "recipe" && <>
-        {dialog.recipe && data.aiConfigured && <button type="button" className="text-button inline recipe-assistant" onClick={() => { openAssistant(`Ik wil het bestaande recept ‘${dialog.recipe!.title}’ aanpassen. `); setDialog(null); }}><Sparkles size={16} />Bewerk met AI</button>}
+        {dialog.recipe && data.aiConfigured && <button type="button" className="text-button inline recipe-assistant" onClick={() => { openAssistant(`Ik wil het bestaande recept ‘${dialog.recipe!.title}’ aanpassen. `, dialog.recipe!.id); setDialog(null); }}><Sparkles size={16} />Bewerk met AI</button>}
         <RecipeForm recipe={dialog.recipe} save={save} busy={busy} />
       </>}{dialog.kind === "item" && <ItemForm pantry={dialog.pantry} save={save} busy={busy} />}
       {dialog.kind === "meal" && <form className="stack-form meal-form" onSubmit={async e => { e.preventDefault(); const f = new FormData(e.currentTarget); await save({ type: "meal", meal: { id: dialog.meal?.id || undefined, date: String(f.get("date")), slot: f.get("slot") as Meal["slot"], recipeId: String(f.get("recipe")), servings: Number(f.get("servings")), prepDate: String(f.get("prepDate") || "") || undefined } }); }}>

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 process.env.DATABASE_PATH = `./data/test-${randomUUID()}.sqlite`;
-const { db, readState, updateState, weekShopping, messages } = await import("../lib/db");
+const { db, readState, updateState, weekShopping, messages, addMessage } = await import("../lib/db");
 const { applyAction } = await import("../lib/actions");
 const { runScheduledPreparation } = await import("../lib/scheduler");
 const { chat } = await import("../lib/chat");
@@ -143,6 +143,48 @@ test("chat rejects repeated dish ideas and the alternative button retains the or
   assert.deepEqual(messages(member).filter(message => message.recipeProposal).map(message => message.recipeProposal?.request), [original, original, original]);
   assert.equal(requests, 5);
   assert.deepEqual(readState(), before);
+});
+
+test("editing from a recipe binds new and follow-up requests to its saved ID", async () => {
+  const member = "recipe-context-test";
+  const week = "2026-12-14";
+  const original = readState().recipes;
+  const target = { ...original[0], id: "filled-pepper-test", title: "Gevulde paprika",
+    ingredients: [{ name: "Paprika", amount: 2, unit: "pcs" as const }],
+  };
+  const state = updateState(readState().revision, next => {
+    next.recipes = [...original, ...Array.from({ length: 41 }, (_, index) => ({ ...target, id: `other-${index}`, title: `Ander recept ${index}` })), target];
+  });
+  addMessage(member, "assistant", "Ik kan Gevulde paprika niet vinden.");
+  const ingredients = [...target.ingredients, { name: "Verse peterselie", amount: 10, unit: "g" }];
+  let calls = 0;
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body));
+    assert.deepEqual(body.tools.map((tool: { function: { name: string } }) => tool.function.name), ["get_recipe", "edit_recipe"]);
+    const system = body.messages[0].content as string;
+    const context = JSON.parse(system.split("Context: ").at(-1)!);
+    assert.equal(context.selectedRecipe.id, target.id);
+    assert.ok(!body.messages.some((message: { content?: string }) => message.content === "Ik kan Gevulde paprika niet vinden."));
+    const first = calls++ === 0;
+    const change = first ? { ingredients } : { minutes: 35 };
+    if (!first) {
+      assert.ok(body.messages.some((message: { content?: string }) => message.content === "Ik heb per ongeluk peterselie verwijderd."));
+      assert.deepEqual(context.selectedRecipe.ingredients, ingredients);
+    }
+    return Response.json({ usage: { prompt_tokens: 20, completion_tokens: 20 }, choices: [{ message: {
+      tool_calls: [{ function: { name: "edit_recipe", arguments: JSON.stringify({ recipeId: first ? "gevulde paprika" : target.id, changes: change }) } }],
+    } }] });
+  };
+  try {
+    await chat(member, "Ik heb per ongeluk peterselie verwijderd.", week, state.revision, undefined, target.id);
+    await chat(member, "Maak de bereidingstijd 35 minuten.", week, readState().revision, undefined, target.id);
+    const saved = readState();
+    assert.equal(saved.recipes.length, state.recipes.length);
+    assert.deepEqual(saved.recipes.at(-1), { ...target, minutes: 35, ingredients });
+    assert.equal(messages(member, target.id).length, 4);
+  } finally {
+    updateState(readState().revision, next => { next.recipes = original; });
+  }
 });
 
 test("AI shopping additions also accept Dutch unit names", async () => {
