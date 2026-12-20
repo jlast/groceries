@@ -24,7 +24,7 @@ import { jumboShoppingListSchema, type JumboShoppingList } from "@/lib/jumbo-syn
 import { JumboProductPicker } from "./jumbo-product-picker";
 
 type Tab = "today" | "week" | "recipes" | "shopping" | "household";
-type AppState = State & { revision: number; member: { id: string; name: string }; members: { id: string; name: string }[]; messages: { id: number; role: string; content: string }[]; aiConfigured: boolean; aiModel: string; usage: { input: number; output: number }; aiLimits: { input: number; output: number }; menuRuns?: MenuRun[]; recipeImages?: Record<string, RecipeImage>; imageUsage?: { count: number; limit: number } };
+type AppState = State & { revision: number; member: { id: string; name: string }; members: { id: string; name: string }[]; messages: { id: number; role: string; content: string; canSuggestAlternative?: boolean }[]; aiConfigured: boolean; aiModel: string; usage: { input: number; output: number }; aiLimits: { input: number; output: number }; menuRuns?: MenuRun[]; recipeImages?: Record<string, RecipeImage>; imageUsage?: { count: number; limit: number } };
 type JumboStatus = { connected: boolean; configured: boolean; tools: string[] };
 type JumboOperation = { operation: "basket" | "list" } | { operation: "search"; query: string } | { operation: "syncBasket"; week: string; revision: number };
 type Dialog = { kind: "recipe"; recipe?: Recipe } | { kind: "recipeActions"; recipe: Recipe } | { kind: "meal"; date: string; slot: Meal["slot"]; meal?: Meal } | { kind: "item"; pantry: boolean } | null;
@@ -107,11 +107,12 @@ export default function HouseholdApp() {
   // Event handlers swallow only after displaying the error, avoiding unhandled promise rejections.
   const save = async (action: Action, revision?: number) => { try { const saved = await act(action, true, revision ?? dialogRevision.current); setNotice("Opgeslagen. Je huishouden is weer up-to-date."); return saved; } catch { return undefined; } };
   const change = (action: Action) => { void act(action).catch(() => {}); };
-  async function sendChat(text = chatText) {
+  async function sendChat(text = chatText, alternativeTo?: number) {
     if (!text.trim() || !data || chatBusy) return;
-    setChatBusy(true); setChatError(""); setChatText("");
-    try { await request("/api/chat", { text, week, revision: data.revision }); await refresh(); }
-    catch (e) { setChatError(e instanceof Error ? e.message : "Chatten is niet gelukt."); setChatText(text); await refresh().catch(() => {}); }
+    setChatBusy(true); setChatError("");
+    if (alternativeTo === undefined) setChatText("");
+    try { await request("/api/chat", { text, week, revision: data.revision, alternativeTo }); await refresh(); }
+    catch (e) { setChatError(e instanceof Error ? e.message : "Chatten is niet gelukt."); if (alternativeTo === undefined) setChatText(text); await refresh().catch(() => {}); }
     finally { setChatBusy(false); }
   }
   async function jumboOperation(body: JumboOperation) {
@@ -369,7 +370,9 @@ export default function HouseholdApp() {
     {chatOpen && <Modal title="Je keukenassistent" close={() => setChatOpen(false)} variant="assistant"><div className="chat-panel">
       <div className="chat-messages" ref={chatMessages}>
         {!data.messages.length && <><div className="chat-suggestions">{["Bekijk mijn opgeslagen Jumbo-lijstjes", "Bedenk een snelle vegetarische maaltijd voor twee", "Wat kan ik koken met mijn voorraad?"].map(text => <button key={text} onClick={() => setChatText(text)}>{text}<ArrowRight size={13} /></button>)}</div></>}
-        {data.messages.map(message => <div className={`chat-message ${message.role}`} key={message.id}><span className="message-author">{message.role === "assistant" ? "WEEKTABLE" : "JIJ"}</span><div className={`chat-bubble ${message.role}`}>{message.content}</div></div>)}{chatBusy && <div className="chat-bubble assistant thinking"><LoaderCircle size={15} className="spin" />Even meedenken…</div>}{chatError && <div className="chat-error" role="alert">{chatError}</div>}
+        {data.messages.map(message => <div className={`chat-message ${message.role}`} key={message.id}><span className="message-author">{message.role === "assistant" ? "WEEKTABLE" : "JIJ"}</span><div className={`chat-bubble ${message.role}`}>{message.content}</div>
+          {message.canSuggestAlternative && <button type="button" className="button chat-recipe-alternative" disabled={chatBusy || !data.aiConfigured} onClick={() => void sendChat("Bedenk iets anders", message.id)}>Bedenk iets anders</button>}
+        </div>)}{chatBusy && <div className="chat-bubble assistant thinking"><LoaderCircle size={15} className="spin" />Even meedenken…</div>}{chatError && <div className="chat-error" role="alert">{chatError}</div>}
       </div><div className="chat-composer">{!data.aiConfigured && <div className="chat-config-note"><span className="connection-dot" />Voeg een API-sleutel toe om te chatten.<button onClick={() => navigate("household")}>Instellingen</button></div>}
         <form onSubmit={e => { e.preventDefault(); sendChat(); }}><textarea aria-label="Bericht aan je keukenassistent" placeholder="Wat eten we deze week?" value={chatText} maxLength={3000} rows={2} onChange={e => setChatText(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat(); } }} /><div><button className="send-button" aria-label="Bericht versturen" disabled={chatBusy || !chatText.trim() || !data.aiConfigured}>{chatBusy ? <LoaderCircle size={16} className="spin" /> : <Send size={16} />}</button></div></form>
       </div></div></Modal>}

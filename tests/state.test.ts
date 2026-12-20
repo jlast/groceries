@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 process.env.DATABASE_PATH = `./data/test-${randomUUID()}.sqlite`;
-const { db, readState, updateState, weekShopping } = await import("../lib/db");
+const { db, readState, updateState, weekShopping, messages } = await import("../lib/db");
 const { applyAction } = await import("../lib/actions");
 const { runScheduledPreparation } = await import("../lib/scheduler");
 const { chat } = await import("../lib/chat");
@@ -89,13 +89,60 @@ test("AI saves a Dutch lentil soup recipe with canonical units and requests stri
       ], instructions: "Fruit de ui, voeg de overige ingrediënten toe en laat de soep gaar koken.", tags: ["Snel"],
     }) } }] } }] });
   };
-  const result = await chat("test-member", "Maak een snel recept voor linzensoep voor vier personen. Komijn heb ik standaard in huis.", "2026-12-14", before.revision);
+  const result = await chat("test-member", "Maak en bewaar een snel recept voor linzensoep voor vier personen. Komijn heb ik standaard in huis.", "2026-12-14", before.revision);
   assert.ok(result.changed);
   const recipe = readState().recipes.find(r => r.title === "Snelle linzensoep")!;
   assert.equal(recipe.servings, 4);
   assert.deepEqual(recipe.ingredients.map(i => [i.amount, i.unit]), [[300, "g"], [1200, "ml"], [1, "pcs"], [2, "tbsp"], [1, "tsp"]]);
   assert.equal(recipe.ingredients.find(ingredient => ingredient.name === "Komijn")?.inStock, true);
 });
+test("chat rejects repeated dish ideas and the alternative button retains the original request", async () => {
+  const member = "recipe-ideas-test";
+  const week = "2026-12-14";
+  const before = readState();
+  const base = { meal: "dinner", servings: 3, minutes: 25, tags: [] };
+  const chickpeas = { ...base, title: "Kikkererwten uit de oven", ingredients: [
+    { name: "Kikkererwten", amount: 300, unit: "g" },
+    { name: "Courgette", amount: 1, unit: "pcs" },
+    { name: "Citroen", amount: 1, unit: "pcs" },
+  ], instructions: "Rooster de kikkererwten en courgette in de oven. Besprenkel met citroen." };
+  const renamed = { ...chickpeas, title: "Citroen-kikkererwtenschotel", instructions: "Rooster de courgette en kikkererwten in de oven. Voeg citroen toe." };
+  const ideas = [
+    { ...before.recipes.find(recipe => recipe.id === "lemon-pasta")! },
+    chickpeas,
+    renamed,
+    { ...base, title: "Linzenstoof met wortel", ingredients: [{ name: "Linzen", amount: 300, unit: "g" }, { name: "Wortel", amount: 200, unit: "g" }], instructions: "Stoof de linzen en wortel samen." },
+    { ...base, title: "Gegrilde aubergine", ingredients: [{ name: "Aubergine", amount: 2, unit: "pcs" }], instructions: "Grill de aubergine." },
+  ];
+  const original = "Bedenk een nieuw vegetarisch recept voor drie zonder kaas.";
+  let requests = 0;
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body));
+    if (requests === 1 || requests === 3) assert.match(body.messages.at(-1).content, /too_similar/);
+    if (requests === 2 || requests === 3) {
+      assert.equal(body.tool_choice.function.name, "propose_recipe");
+      assert.ok(body.messages.some((message: { role: string; content?: string }) => message.role === "user" && message.content?.includes(original)));
+    }
+    const recipe = ideas[requests++];
+    assert.ok(recipe);
+    return Response.json({ usage: { prompt_tokens: 20, completion_tokens: 20 }, choices: [{ message: {
+      tool_calls: [{ id: "proposal-call", function: { name: "propose_recipe", arguments: JSON.stringify(recipe) } }],
+    } }] });
+  };
+
+  const first = await chat(member, original, week, before.revision);
+  assert.match(first.reply, /Kikkererwten uit de oven/);
+  const proposal = messages(member).at(-1)!;
+  await assert.rejects(chat("another-member", "Bedenk iets anders", week, before.revision, proposal.id), /niet meer beschikbaar/);
+  const second = await chat(member, "Bedenk iets anders", week, before.revision, proposal.id);
+  assert.match(second.reply, /Linzenstoof met wortel/);
+  const third = await chat(member, original, week, before.revision);
+  assert.match(third.reply, /Gegrilde aubergine/);
+  assert.deepEqual(messages(member).filter(message => message.recipeProposal).map(message => message.recipeProposal?.request), [original, original, original]);
+  assert.equal(requests, 5);
+  assert.deepEqual(readState(), before);
+});
+
 test("AI shopping additions also accept Dutch unit names", async () => {
   const before = readState();
   globalThis.fetch = async () => Response.json({ usage: { prompt_tokens: 20, completion_tokens: 20 }, choices: [{ message: { tool_calls: [{ function: { name: "add_shopping_item", arguments: JSON.stringify({ name: "Melk", amount: 1.5, unit: "liter" }) } }] } }] });

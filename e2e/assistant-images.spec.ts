@@ -80,3 +80,26 @@ test("mobile kitchen assistant opens and reopens at the latest message without s
   await page.getByRole("button", { name: "Assistent sluiten" }).click(); await assistant.click();
   await expect(page.getByText("Laatste keukenbericht", { exact: true })).toBeInViewport();
 });
+
+test("mobile chat can request an alternative from a recipe proposal", async ({ page }) => {
+  await join(page, "Recipe Ideas Cook");
+  await page.setViewportSize({ width: 390, height: 844 });
+  let alternativeRequested = false;
+  await page.route("**/api/state", async route => {
+    const data = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...data, aiConfigured: true, messages: [
+      { id: 501, role: "assistant", content: "Kikkererwten uit de oven", canSuggestAlternative: true },
+      ...(alternativeRequested ? [{ id: 502, role: "assistant", content: "Linzenstoof met wortel", canSuggestAlternative: true }] : []),
+    ] } });
+  });
+  await page.route("**/api/chat", async route => {
+    expect(route.request().postDataJSON()).toMatchObject({ text: "Bedenk iets anders", alternativeTo: 501 });
+    alternativeRequested = true;
+    await route.fulfill({ json: { reply: "Linzenstoof met wortel", changed: false } });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Assistent", exact: true }).click();
+  await page.getByRole("button", { name: "Bedenk iets anders", exact: true }).click();
+  await expect(page.getByText("Linzenstoof met wortel", { exact: true })).toBeVisible();
+  expect(alternativeRequested).toBe(true);
+});

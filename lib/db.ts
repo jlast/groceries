@@ -31,6 +31,7 @@ export function db() {
     CREATE INDEX IF NOT EXISTS email_delivery_queue ON email_deliveries(status,available_at);
   `);
   if (!database.prepare("PRAGMA table_info(menu_runs)").all().some(column => column.name === "token")) database.exec("ALTER TABLE menu_runs ADD COLUMN token TEXT NOT NULL DEFAULT ''");
+  if (!database.prepare("PRAGMA table_info(messages)").all().some(column => column.name === "recipe_proposal")) database.exec("ALTER TABLE messages ADD COLUMN recipe_proposal TEXT");
   database.prepare("INSERT OR IGNORE INTO state VALUES (1, 0, ?)").run(JSON.stringify({ settings: defaultSettings, recipes: starterRecipes, meals: [], pantry: [], manualItems: [], checked: {}, lastPreparation: null }));
   // Translate only the untouched English starter state, preserving any household edits.
   const initial = database.prepare("SELECT revision,data FROM state WHERE id=1").get() as { revision: number; data: string };
@@ -69,10 +70,14 @@ export function weekShopping(state: State, week: string) {
   const generated = shoppingForWeek(state.meals.filter(m => m.date >= week && m.date < end), state.recipes, state.settings.essentials, state.pantry);
   return [...generated, ...state.manualItems].map(i => ({ ...i, completed: !!state.checked[`${week}|${i.id}`] }));
 }
-export function addMessage(memberId: string, role: "user" | "assistant", content: string) {
-  db().prepare("INSERT INTO messages (member_id,role,content,created_at) VALUES (?,?,?,?)").run(memberId, role, content, new Date().toISOString());
+type ChatRecipeProposal = { recipe: Omit<Recipe, "id">; request: string };
+
+export function addMessage(memberId: string, role: "user" | "assistant", content: string, proposal?: ChatRecipeProposal) {
+  db().prepare("INSERT INTO messages (member_id,role,content,created_at,recipe_proposal) VALUES (?,?,?,?,?)")
+    .run(memberId, role, content, new Date().toISOString(), proposal ? JSON.stringify(proposal) : null);
 }
 export function messages(memberId: string) {
-  return (db().prepare("SELECT id,role,content,created_at FROM messages WHERE member_id=? ORDER BY id DESC LIMIT 20").all(memberId) as { id: number; role: string; content: string; created_at: string }[]).reverse();
+  const rows = db().prepare("SELECT id,role,content,created_at,recipe_proposal FROM messages WHERE member_id=? ORDER BY id DESC LIMIT 20").all(memberId) as { id: number; role: string; content: string; created_at: string; recipe_proposal: string | null }[];
+  return rows.reverse().map(({ recipe_proposal, ...message }) => ({ ...message, recipeProposal: recipe_proposal ? JSON.parse(recipe_proposal) as ChatRecipeProposal : null }));
 }
 export function newId() { return randomUUID(); }
