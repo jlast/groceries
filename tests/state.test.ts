@@ -105,6 +105,7 @@ test("chat rejects repeated dish ideas and the alternative button retains the or
     { name: "Kikkererwten", amount: 300, unit: "g" },
     { name: "Courgette", amount: 1, unit: "pcs" },
     { name: "Citroen", amount: 1, unit: "pcs" },
+    { name: "Komijn", amount: 1, unit: "tsp" },
   ], instructions: "Rooster de kikkererwten en courgette in de oven. Besprenkel met citroen." };
   const renamed = { ...chickpeas, title: "Citroen-kikkererwtenschotel", instructions: "Rooster de courgette en kikkererwten in de oven. Voeg citroen toe." };
   const ideas = [
@@ -132,6 +133,7 @@ test("chat rejects repeated dish ideas and the alternative button retains the or
 
   const first = await chat(member, original, week, before.revision);
   assert.match(first.reply, /Kikkererwten uit de oven/);
+  assert.match(first.reply, /Komijn \(in huis\)/);
   const proposal = messages(member).at(-1)!;
   await assert.rejects(chat("another-member", "Bedenk iets anders", week, before.revision, proposal.id), /niet meer beschikbaar/);
   const second = await chat(member, "Bedenk iets anders", week, before.revision, proposal.id);

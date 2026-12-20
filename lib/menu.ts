@@ -1,4 +1,4 @@
-import { formatRecipeContent } from "./schema";
+import { formatAiRecipeContent } from "./schema";
 import { z } from "zod";
 import { ConflictError, db, newId, readState, updateState } from "./db";
 import { localDateTime, menuProfile, weekday } from "./delivery";
@@ -167,7 +167,7 @@ export async function generateDinnerMenu(week: string, revision: number, source:
         for (const day of days) {
           if (next.meals.some(meal => meal.date === day.date && meal.slot === "dinner")) throw new ConflictError();
           if (day.recipe_id) next.meals.push({ id: newId(), date: day.date, slot: "dinner", recipeId: day.recipe_id, servings: next.settings.people, prepDate: day.prepDate });
-          else next.menuProposals.push({ id: newId(), week, date: day.date, prepDate: day.prepDate, profile, recipe: formatRecipeContent(day.proposal!), reason: day.reason });
+          else next.menuProposals.push({ id: newId(), week, date: day.date, prepDate: day.prepDate, profile, recipe: formatAiRecipeContent(day.proposal!), reason: day.reason });
         }
         next.lastPreparation = { at: finishedAt(), week, source: `menu-${source}` };
       });

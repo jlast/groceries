@@ -26,7 +26,7 @@ export function MenuPlanningPanel({ data, week, run, busy, generating, error, ge
     {failure && <p className="error menu-planning-error" role="alert">{failure}</p>}
     {!!proposals.length && <div className="menu-proposals">{proposals.map(proposal => <article className="menu-proposal" key={proposal.id}>
       <span className="eyebrow">VOORSTEL · {dateLabel(proposal.date)}</span><h3>{proposal.recipe.title}</h3><div className="recipe-meta"><Clock3 size={13} />{proposal.recipe.minutes} min · {proposal.recipe.servings} porties</div><p>{proposal.reason}</p>{proposal.prepDate && <p>Voorbereiden op {dateLabel(proposal.prepDate)}. Op de eetdag opwarmen.</p>}
-      <details><summary>Ingrediënten en bereiding</summary><ul>{proposal.recipe.ingredients.map((ingredient, index) => <li key={index}>{numberLabel(ingredient.amount)} {unitLabels[ingredient.unit]} {ingredient.name}</li>)}</ul><p className="menu-proposal-instructions">{proposal.recipe.instructions}</p></details>
+      <details><summary>Ingrediënten en bereiding</summary><ul>{proposal.recipe.ingredients.map((ingredient, index) => <li key={index}>{numberLabel(ingredient.amount)} {unitLabels[ingredient.unit]} {ingredient.name}{ingredient.inStock ? " (in huis)" : ""}</li>)}</ul><p className="menu-proposal-instructions">{proposal.recipe.instructions}</p></details>
       <div className="menu-proposal-actions"><button className="button small primary" disabled={busy || generating || running} onClick={() => accept(proposal.id)}><Check size={15} />Bewaar en plan in</button><button className="text-button inline" disabled={busy || generating || running} onClick={() => dismiss(proposal.id)}><X size={14} />Voorstel overslaan</button></div>
     </article>)}</div>}
   </section>;

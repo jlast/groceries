@@ -78,8 +78,13 @@ test("plans Thursday–Wednesday from appropriate saved dinner recipes and leave
   assert.equal(shopping.find(item => item.name === "Linzen")?.amount, 400);
   assert.equal(shopping.some(item => item.name === "Tomaat"), false);
 });
-test("accepting a proposal atomically saves the recipe, schedules dinner, and adds its ingredients", async () => {
-  mockModel(context => output(context, ["linzen"]));
+test("accepting an AI proposal schedules dinner and skips its pantry seasonings in shopping", async () => {
+  mockModel(context => {
+    if (context.stage === "assessment") return assessmentOutput(context, ["linzen"]);
+    const drafts = draftOutput(context);
+    for (const draft of Object.values(drafts.proposals)) draft.recipe.ingredients.push({ name: "Paprikapoeder", amount: 1, unit: "tsp" });
+    return drafts;
+  });
   await generateDinnerMenu(week, readState().revision, "manual", now);
   const before = readState(), proposal = before.menuProposals![0];
   applyAction(before.revision, { type: "acceptMenuProposal", id: proposal.id });
@@ -88,6 +93,8 @@ test("accepting a proposal atomically saves the recipe, schedules dinner, and ad
   assert.ok(state.meals.some(meal => meal.date === proposal.date && meal.slot === "dinner"));
   assert.equal(state.menuProposals?.some(item => item.id === proposal.id), false);
   assert.ok(shoppingForWeek(state.meals, state.recipes, [], []).some(item => item.name === "Tomaat"));
+  assert.ok(state.recipes.at(-1)?.ingredients.find(item => item.name === "Paprikapoeder")?.inStock);
+  assert.ok(!shoppingForWeek(state.meals, state.recipes, [], []).some(item => item.name === "Paprikapoeder"));
   assert.throws(() => applyAction(state.revision, { type: "acceptMenuProposal", id: proposal.id }), /bestaat niet meer/);
 });
 test("manual meals, breakfast/lunch and accepted dates remain unchanged", async () => {

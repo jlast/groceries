@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { shoppingForWeek } from "../lib/planning";
-import { formatRecipeContent, mealSchema } from "../lib/schema";
+import { formatAiRecipeContent, formatRecipeContent, mealSchema } from "../lib/schema";
 import type { Recipe } from "../lib/schema";
 
 const recipe: Recipe = { id: "soup", title: "Soup", meal: "dinner", servings: 2, minutes: 20, ingredients: [{ name: "Carrots", amount: 0.5, unit: "kg" }, { name: "Milk", amount: 250, unit: "ml" }], instructions: "Cook.", tags: [] };
@@ -37,4 +37,17 @@ test("recipe ingredients already in stock stay in the recipe and are excluded fr
   assert.deepEqual(preserved.ingredients[0], { name: "Komijn", amount: 2, unit: "tsp", inStock: true });
   const replenish = formatRecipeContent({ ...changedAmount, ingredients: [{ ...changedAmount.ingredients[0], inStock: false }] }, withSpices.ingredients);
   assert.equal(shoppingForWeek(meals, [replenish], [], [])[0].amount, 4);
+});
+
+test("AI defaults pantry seasonings without excluding fresh herbs or overriding choices", () => {
+  const ingredients: Recipe["ingredients"] = [
+    { name: "Gerookt Paprikapoeder", amount: 1, unit: "tsp" },
+    { name: "Oregano", amount: 1, unit: "tsp" },
+    { name: "Verse basilicum", amount: 10, unit: "g" },
+    { name: "Peterselie", amount: 10, unit: "g" },
+    { name: "Kaneel", amount: 1, unit: "tsp", inStock: false },
+    { name: "Komijn", amount: 1, unit: "tsp" },
+  ];
+  const generated = formatAiRecipeContent({ ...recipe, ingredients }, [{ name: "komijn", amount: 1, unit: "tsp" }]);
+  assert.deepEqual(generated.ingredients.filter(item => item.inStock).map(item => item.name), ["Gerookt Paprikapoeder", "Oregano"]);
 });

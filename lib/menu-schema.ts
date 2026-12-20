@@ -3,7 +3,6 @@ import { ingredientSchema, mealSchema, recipeSchema } from "./schema";
 
 export const proposalRecipeSchema = recipeSchema.omit({ id: true, source: true }).extend({
   meal: z.enum(["dinner"]),
-  ingredients: z.array(ingredientSchema).min(1).max(80),
   tags: recipeSchema.shape.tags.unwrap(),
 });
 export const menuProposalSchema = z.object({
@@ -15,7 +14,8 @@ export type MenuRun = {
   week: string; status: "running" | "completed" | "failed"; started_at: string; finished_at: string | null;
   message: string; attempts: number; lease_until: number; source: "manual" | "schedule";
 };
-const draftSchema = z.object({ recipe: proposalRecipeSchema, reason: z.string().min(1).max(800) }).strict();
+const draftRecipeSchema = proposalRecipeSchema.extend({ ingredients: z.array(ingredientSchema).min(1).max(80) });
+const draftSchema = z.object({ recipe: draftRecipeSchema, reason: z.string().min(1).max(800) }).strict();
 // Fixed required keys replace model-generated recipe IDs, dates and array cardinality.
 export function menuAssessmentSchema(refs: string[], dates: string[]) {
   const suitability = z.object({

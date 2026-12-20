@@ -62,15 +62,42 @@ export type Meal = z.infer<typeof mealSchema> & { id: string };
 export type ShoppingItem = Ingredient & { id: string; sources: string[]; completed: boolean; manual: boolean };
 export type PantryItem = Ingredient & { id: string };
 
+const ingredientNameKey = (name: string) => name.trim().replace(/\s+/g, " ").toLocaleLowerCase("nl-NL");
+
+const pantrySeasonings = new Set([
+  "zout", "zeezout", "peper", "zwarte peper", "witte peper", "chilivlokken", "chilipoeder",
+  "paprikapoeder", "gerookt paprikapoeder", "komijn", "komijnpoeder", "kaneel", "kaneelpoeder",
+  "kurkuma", "kurkumapoeder", "kerrie", "kerriepoeder", "nootmuskaat", "knoflookpoeder",
+  "uienpoeder", "italiaanse kruiden", "provençaalse kruiden", "korianderpoeder", "gemberpoeder", "cayennepeper",
+  "laurierblad", "laurierblaadjes", "gerookte paprikapoeder",
+]);
+const pantryHerbs = new Set(["oregano", "tijm", "rozemarijn", "basilicum", "peterselie", "dille", "salie", "marjolein", "koriander", "munt"]);
+
+function isPantrySeasoning(item: RecipeIngredient) {
+  const name = ingredientNameKey(item.name);
+  const base = name.replace(/^(?:gemalen|gedroogde?) /, "").replace(/ (?:gemalen|gedroogde?)$/, "");
+  return pantrySeasonings.has(base) || (pantryHerbs.has(base) && (base !== name || item.unit === "tsp" || item.unit === "tbsp"));
+}
+
+export function formatAiRecipeContent<T extends Pick<Recipe, "ingredients" | "instructions">>(recipe: T, previousIngredients: RecipeIngredient[] = []): T {
+  const previous = new Map(previousIngredients.map(item => [ingredientNameKey(item.name), item.inStock === true]));
+  return formatRecipeContent({
+    ...recipe,
+    ingredients: recipe.ingredients.map(item => ({
+      ...item,
+      inStock: item.inStock ?? previous.get(ingredientNameKey(item.name)) ?? isPantrySeasoning(item),
+    })),
+  });
+}
+
 export function formatRecipeContent<T extends Pick<Recipe, "ingredients" | "instructions">>(recipe: T, previousIngredients: RecipeIngredient[] = []): T {
-  const nameKey = (name: string) => name.trim().replace(/\s+/g, " ").toLocaleLowerCase("nl-NL");
-  const previouslyInStock = new Set(previousIngredients.filter(item => item.inStock).map(item => nameKey(item.name)));
+  const previouslyInStock = new Set(previousIngredients.filter(item => item.inStock).map(item => ingredientNameKey(item.name)));
   return {
     ...recipe,
     ingredients: recipe.ingredients.map(({ inStock, ...item }) => ({
       ...item,
       name: capitalizeIngredient(item.name),
-      ...((inStock ?? previouslyInStock.has(nameKey(item.name))) ? { inStock: true } : {}),
+      ...((inStock ?? previouslyInStock.has(ingredientNameKey(item.name))) ? { inStock: true } : {}),
     })),
     instructions: numberRecipeSteps(recipe.instructions),
   };

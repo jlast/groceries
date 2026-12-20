@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { readState, updateState, newId, addMessage, messages } from "./db";
-import { formatRecipeContent, ingredientSchema, mealSchema, recipeSchema } from "./schema";
+import { formatAiRecipeContent, formatRecipeContent, ingredientSchema, mealSchema, recipeSchema } from "./schema";
 import { mealLabels, numberLabel, unitLabels } from "./locale";
 import type { Ingredient } from "./schema";
 import { callJumbo } from "./jumbo";
@@ -120,7 +120,7 @@ export async function chat(memberId: string, text: string, week: string, revisio
     const proposalCall = calls.find(call => call.function.name === "propose_recipe");
     if (proposalCall) {
       if (calls.length !== 1) throw new Error("Vraag eerst om een receptvoorstel en geef daarna eventuele wijzigingen door.");
-      const recipe = formatRecipeContent(recipeFields.parse(normalizeAiRecipe(JSON.parse(proposalCall.function.arguments))));
+      const recipe = formatAiRecipeContent(recipeFields.parse(normalizeAiRecipe(JSON.parse(proposalCall.function.arguments))));
       const similar = previousDishes.find(previous => similarRecipe(recipe, previous));
       if (!similar) {
         const ingredients = recipe.ingredients.map(item => `• ${numberLabel(item.amount)} ${unitLabels[item.unit]} ${item.name}${item.inStock ? " (in huis)" : ""}`).join("\n");
@@ -195,7 +195,7 @@ export async function chat(memberId: string, text: string, week: string, revisio
         next.manualItems.push({ ...item, id: newId(), sources: ["Toegevoegd via chat"], manual: true, completed: false });
         summaries.push(`${numberLabel(item.amount)} ${unitLabels[item.unit]} ${item.name} toegevoegd aan de boodschappenlijst.`);
       } else if (change.name === "save_recipe") {
-        const recipe = { ...formatRecipeContent(recipeFields.parse(change.args)), id: newId() };
+        const recipe = { ...formatAiRecipeContent(recipeFields.parse(change.args)), id: newId() };
         next.recipes.push(recipe); summaries.push(`‘${recipe.title}’ opgeslagen in het receptenboek (${recipe.servings} porties).`);
       } else if (change.name === "edit_recipe") {
         const { recipeId, changes } = z.object({
@@ -207,7 +207,7 @@ export async function chat(memberId: string, text: string, week: string, revisio
         const patch = Object.fromEntries(Object.entries(changes).filter(([, value]) => value !== null));
         if (!Object.keys(patch).length) throw new Error("Geef aan wat je aan het recept wilt wijzigen.");
         const existing = next.recipes[index];
-        const fields = formatRecipeContent(recipeFields.parse(normalizeAiRecipe({ ...existing, ...patch })), existing.ingredients);
+        const fields = formatAiRecipeContent(recipeFields.parse(normalizeAiRecipe({ ...existing, ...patch })), existing.ingredients);
         next.recipes[index] = {
           ...existing,
           ...Object.fromEntries(Object.keys(patch).map(key => [key, fields[key as keyof typeof fields]])),
