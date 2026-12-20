@@ -49,6 +49,16 @@ test("household can join, plan meals, edit recipes, manage shopping and use the 
   await essentials.getByRole("button", { name: "Vaste boodschappen opslaan", exact: true }).click();
   await expect(page.getByRole("button", { name: "Havermout afvinken", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Recepten", exact: true }).first().click();
+  const recipeTitles = page.locator(".recipe-card .recipe-title");
+  await expect(recipeTitles.first()).toBeVisible();
+  const originalOrder = await recipeTitles.allTextContents();
+  expect(originalOrder.indexOf("Pasta met citroen en spinazie")).toBeLessThan(originalOrder.length - 1);
+  await page.getByRole("button", { name: "Pasta met citroen en spinazie", exact: true }).click();
+  await page.getByRole("dialog").getByRole("spinbutton", { name: "Minuten", exact: true }).fill("27");
+  await page.getByRole("button", { name: "Recept opslaan", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(recipeTitles).toHaveText(originalOrder);
+  await expect(page.locator(".recipe-card").filter({ hasText: "Pasta met citroen en spinazie" })).toContainText("27 min");
   await page.getByRole("button", { name: "Nieuw recept", exact: true }).click();
   await page.getByLabel("Naam van het recept").fill("Test tomato toast with roasted tomatoes, creamy cheese, fresh herbs and crispy buttered sourdough");
   await page.getByLabel("Ingrediënt 1", { exact: true }).fill("tomatoes");

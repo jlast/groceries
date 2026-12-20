@@ -36,10 +36,13 @@ export function applyAction(revision: number, rawAction: unknown) {
       }
       case "essentials": state.settings.essentials = action.items; break;
       case "recipe": {
-        const existing = state.recipes.find(r => r.id === action.recipe.id);
+        const index = state.recipes.findIndex(item => item.id === action.recipe.id);
+        if (action.recipe.id && index < 0) throw new Error("Dit recept bestaat niet meer.");
+        const existing = state.recipes[index];
         const recipe = { ...formatRecipeContent(action.recipe, existing?.ingredients), source: action.recipe.source ?? existing?.source, id: action.recipe.id || newId() };
-        if (action.recipe.id && !state.recipes.some(r => r.id === recipe.id)) throw new Error("Dit recept bestaat niet meer.");
-        state.recipes = [...state.recipes.filter(r => r.id !== recipe.id), recipe]; break;
+        if (index < 0) state.recipes.push(recipe);
+        else state.recipes[index] = recipe;
+        break;
       }
       case "deleteRecipe": {
         if (state.meals.some(m => m.recipeId === action.id)) throw new Error("Verwijder dit recept eerst uit de maaltijdplanning voordat je het verwijdert.");
