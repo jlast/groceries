@@ -45,15 +45,22 @@ test("recipe images are requested asynchronously and shown after polling", async
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("navigation").last().getByRole("button", { name: "Bestelling", exact: true }).click();
   await page.getByText("Weekrooster", { exact: true }).click();
-  if (!await page.getByRole("button", { name: /Avondeten: Pasta met citroen en spinazie/ }).count()) {
+  const plannedMeal = page.getByRole("button", { name: /Avondeten: Pasta met citroen en spinazie/ }).first();
+  const addedMeal = !await plannedMeal.count();
+  if (addedMeal) {
     await page.getByRole("button", { name: "Maaltijd toevoegen", exact: true }).click();
     await page.getByLabel("Uit je receptenboek").selectOption("lemon-pasta");
     await page.getByRole("button", { name: "Aan onze week toevoegen" }).click();
   }
-  const mealImage = page.getByRole("button", { name: /Avondeten: Pasta met citroen en spinazie/ }).first().locator("img");
+  const mealImage = plannedMeal.locator("img");
   await expect(mealImage).toBeVisible();
   await expect(mealImage).toHaveAttribute("src", `/api/recipe-images/${imageId}`);
   expect((await request.get(`/api/recipe-images/${imageId}`)).status()).toBe(401);
+  if (addedMeal) {
+    await plannedMeal.click();
+    await page.getByRole("dialog").getByRole("button", { name: "Maaltijd verwijderen", exact: true }).click();
+    await expect(plannedMeal).toHaveCount(0);
+  }
 });
 test("mobile kitchen assistant opens and reopens at the latest message without scrolling the page", async ({ page }) => {
   await join(page, "Mobile Chat Cook"); await page.setViewportSize({ width: 390, height: 844 });
