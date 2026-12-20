@@ -235,7 +235,15 @@ body:has(.assistant-modal[open], .cooking-modal[open]) { overflow: hidden; }
 .cooking-context { color: #52674f; font-size: 16px; }
 .cooking-ingredients { padding: 0; margin: 0; list-style: none; }
 .cooking-ingredients li { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 17px; }
-.cooking-ingredients strong { flex-shrink: 0; }
+.cooking-ingredients li > div { flex-shrink: 0; text-align: right; }
+.cooking-ingredients small { display: block; font-size: 12px; color: #596850; }
+.cooking-step-ingredients { margin-top: 16px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 9px; background: #eef2e9; }
+.cooking-step-ingredients h4 { margin: 0; font-size: 15px; }
+.cooking-step-ingredients li:last-child { padding-bottom: 0; border-bottom: 0; }
+.cooking-all-ingredients summary, .recipe-step-editor summary { cursor: pointer; min-height: 44px; padding-block: 11px; color: var(--green); font-size: 15px; font-weight: 600; }
+.recipe-step-editor .form-note { margin-top: 7px; }
+.recipe-step-links { display: flex; flex-wrap: wrap; gap: 6px; }
+.recipe-step-links .button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .cooking-step p { font-size: clamp(21px, 5vw, 30px); line-height: 1.45; overflow-wrap: anywhere; }
 .cooking-ask { justify-self: start; min-height: 44px; }
 .cooking-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding: 12px 20px max(16px, env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: #fbfcf7; position: sticky; bottom: 0; }

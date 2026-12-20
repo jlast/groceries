@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Plus, Trash2, X } from "lucide-react";
 import { capitalizeIngredient, numberRecipeSteps, type Ingredient, type Recipe, type RecipeIngredient, type Settings, type WeeklyRotation, weeklyRotationSchema } from "@/lib/schema";
 import type { Action } from "@/lib/actions";
@@ -32,10 +32,29 @@ export function Modal({ title, children, close, recipe = false, variant }: { tit
 }
 export function RecipeForm({ recipe, save, busy }: { recipe?: Recipe; save: (action: Action) => Promise<unknown>; busy: boolean }) {
   const [ingredients, setIngredients] = useState<RecipeIngredient[]>(recipe?.ingredients.map(item => ({ ...item, name: capitalizeIngredient(item.name) })) || [{ name: "", amount: 1, unit: "pcs" }]);
+  const instructions = useRef<HTMLTextAreaElement>(null);
+  const stepHelpId = useId();
+  const linkableIngredients = [...new Set(ingredients.map(item => item.name.trim()).filter(name => name && !/[{}:]/.test(name)))];
+  function insertIngredient(name: string) {
+    const field = instructions.current;
+    if (!field) return;
+    const link = `{${name}}`;
+    if (field.value.length - (field.selectionEnd - field.selectionStart) + link.length > field.maxLength) return;
+    field.setRangeText(link, field.selectionStart, field.selectionEnd, "end");
+    field.focus();
+  }
+
   return <form className="stack-form" onSubmit={async e => {
     e.preventDefault(); const f = new FormData(e.currentTarget);
     await save({ type: "recipe", recipe: { id: recipe?.id, title: String(f.get("title")), meal: f.get("meal") as Recipe["meal"], servings: Number(f.get("servings")), minutes: Number(f.get("minutes")), ingredients, instructions: String(f.get("instructions")), tags: String(f.get("tags")).split(",").map(t => t.trim()).filter(Boolean) } });
-  }}><label>Naam van het recept<input name="title" defaultValue={recipe?.title} placeholder="Iets lekkers…" maxLength={120} required /></label><div className="form-grid three"><label>Maaltijd<select name="meal" defaultValue={recipe?.meal || "dinner"}>{Object.entries(mealLabels).map(([v, label]) => <option key={v} value={v}>{label}</option>)}</select></label><label>Porties<input name="servings" type="number" min="1" max="50" defaultValue={recipe?.servings || 2} required /></label><label>Minuten<input name="minutes" type="number" min="1" max="1440" defaultValue={recipe?.minutes || 25} required /></label></div><div><label>Ingrediënten <small>Hoeveelheden voor het aantal porties hierboven</small></label><IngredientRows value={ingredients} onChange={setIngredients} recipe /></div><label>Bereiding<textarea name="instructions" rows={5} defaultValue={recipe && numberRecipeSteps(recipe.instructions)} placeholder="Hoe maak je het?" required maxLength={12000} /></label><label>Labels <small>Gescheiden door komma’s</small><input name="tags" defaultValue={recipe?.tags.join(", ")} placeholder="Snel, vegetarisch, gezinsfavoriet" /></label><button className="button primary" disabled={busy || !ingredients.length}>{busy ? "Opslaan…" : "Recept opslaan"}</button></form>;
+  }}><label>Naam van het recept<input name="title" defaultValue={recipe?.title} placeholder="Iets lekkers…" maxLength={120} required /></label><div className="form-grid three"><label>Maaltijd<select name="meal" defaultValue={recipe?.meal || "dinner"}>{Object.entries(mealLabels).map(([v, label]) => <option key={v} value={v}>{label}</option>)}</select></label><label>Porties<input name="servings" type="number" min="1" max="50" defaultValue={recipe?.servings || 2} required /></label><label>Minuten<input name="minutes" type="number" min="1" max="1440" defaultValue={recipe?.minutes || 25} required /></label></div><div><label>Ingrediënten <small>Hoeveelheden voor het aantal porties hierboven</small></label><IngredientRows value={ingredients} onChange={setIngredients} recipe /></div><div className="recipe-step-editor">
+      <label>Bereiding<textarea ref={instructions} name="instructions" rows={5} defaultValue={recipe && numberRecipeSteps(recipe.instructions)} placeholder="Wat doe je bij elke stap?" aria-describedby={stepHelpId} required maxLength={12000} /></label>
+      <p className="form-note" id={stepHelpId}>Gebruik <code>{"{Ui}"}</code> voor het hele ingrediënt of <code>{"{Olijfolie: 1 el}"}</code> voor een deel.</p>
+      {linkableIngredients.length > 0 && <details>
+        <summary>Ingrediënt invoegen</summary>
+        <div className="recipe-step-links">{linkableIngredients.map(name => <button key={name} type="button" className="button small" onClick={() => insertIngredient(name)}>{name}</button>)}</div>
+      </details>}
+    </div><label>Labels <small>Gescheiden door komma’s</small><input name="tags" defaultValue={recipe?.tags.join(", ")} placeholder="Snel, vegetarisch, gezinsfavoriet" /></label><button className="button primary" disabled={busy || !ingredients.length}>{busy ? "Opslaan…" : "Recept opslaan"}</button></form>;
 }
 export function ItemForm({ save, pantry, busy }: { save: (action: Action) => Promise<unknown>; pantry: boolean; busy: boolean }) {
   return <form className="stack-form" onSubmit={async e => { e.preventDefault(); const f = new FormData(e.currentTarget); await save({ type: pantry ? "pantry" : "manualItem", item: { name: String(f.get("name")), amount: Number(f.get("amount")), unit: f.get("unit") as Ingredient["unit"] } }); }}><label>Product<input name="name" placeholder="Bijv. melk" required autoFocus maxLength={120} /></label><div className="form-grid"><label>Hoeveelheid<input name="amount" type="number" min="0.01" step="any" max="100000" defaultValue="1" required /></label><label>Eenheid<select aria-label="Eenheid" name="unit" defaultValue="pcs">{units.map(u => <option key={u} value={u}>{unitLabels[u]}</option>)}</select></label></div>{pantry && <p className="form-note">Gebruik dezelfde ingrediëntnamen als in je recepten. Je voorraad wordt van de benodigdheden voor elke week afgetrokken; werk de hoeveelheden bij wanneer je iets gebruikt.</p>}<button className="button primary" disabled={busy}>{busy ? "Opslaan…" : pantry ? "Aan voorraad toevoegen" : "Aan boodschappenlijst toevoegen"}</button></form>;

@@ -66,7 +66,13 @@ test("household can join, plan meals, edit recipes, manage shopping and use the 
   await page.getByLabel("Ingrediënt 2", { exact: true }).fill("Oregano");
   await page.getByLabel("Eenheid 2", { exact: true }).selectOption("tsp");
   await page.getByRole("checkbox", { name: "Standaard in huis: Oregano", exact: true }).check();
-  await page.getByLabel("Bereiding", { exact: true }).fill("Slice tomatoes and serve on toast.");
+  const instructions = page.getByRole("textbox", { name: "Bereiding", exact: true });
+  await instructions.fill("Slice ");
+  await page.getByText("Ingrediënt invoegen", { exact: true }).click();
+  await page.getByRole("button", { name: "tomatoes", exact: true }).click();
+  await expect(instructions).toHaveValue("Slice {tomatoes}");
+  await instructions.press("End");
+  await instructions.pressSequentially(" and serve on toast.");
   await page.getByRole("button", { name: "Recept opslaan", exact: true }).click();
   await expect(page.getByRole("button", { name: "Test tomato toast with roasted tomatoes, creamy cheese, fresh herbs and crispy buttered sourdough", exact: true })).toBeVisible();
   const desktopRecipe = page.getByRole("button", { name: "Test tomato toast with roasted tomatoes, creamy cheese, fresh herbs and crispy buttered sourdough", exact: true });
@@ -163,7 +169,7 @@ test("household can join, plan meals, edit recipes, manage shopping and use the 
     top: Math.round(element.getBoundingClientRect().top),
     scroll: element.scrollTop,
   }))).toEqual({ top: 12, scroll: 0 });
-  await expect(recipeDialog.getByRole("textbox", { name: "Bereiding", exact: true })).toHaveValue("1. Slice tomatoes and serve on toast.");
+  await expect(recipeDialog.getByRole("textbox", { name: "Bereiding", exact: true })).toHaveValue("1. Slice {tomatoes} and serve on toast.");
   await expect(recipeDialog.getByLabel("Ingrediënt 1", { exact: true })).toHaveValue("Tomatoes");
   const oregano = recipeDialog.getByRole("group", { name: "Oregano", exact: true });
   const oreganoStock = oregano.getByRole("checkbox", { name: "Standaard in huis: Oregano", exact: true });

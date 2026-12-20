@@ -147,7 +147,7 @@ test("today combines batch servings and the cooking assistant returns to the cur
   await page.route("**/api/state", async route => {
     const data = await (await route.fetch()).json();
     const today = new Date().toISOString().slice(0, 10), tomorrow = plusDays(today, 1);
-    const recipe = { ...data.recipes[0], id: "batch-test", title: "Testhutspot", servings: 3, ingredients: [{ name: "Wortel", amount: 300, unit: "g" }], instructions: "Snijd de wortels.\nKook de wortels." };
+    const recipe = { ...data.recipes[0], id: "batch-test", title: "Testhutspot", servings: 3, ingredients: [{ name: "Wortel", amount: 300, unit: "g" }, { name: "Olijfolie", amount: 3, unit: "tbsp" }], instructions: "Snijd de wortels.\nBak {Wortel} in {Olijfolie: 1 el}." };
     await route.fulfill({ json: {
       ...data, aiConfigured: true, settings: { ...data.settings, timezone: "UTC" }, recipes: [recipe],
       meals: [
@@ -165,12 +165,17 @@ test("today combines batch servings and the cooking assistant returns to the cur
   await expect(cooking.getByText("600 g")).toBeVisible();
   await cooking.getByRole("button", { name: "Begin met koken" }).click();
   await expect(cooking.getByText("Snijd de wortels.")).toBeVisible();
+  await expect(cooking.getByRole("heading", { name: "Ingrediënten bij deze stap" })).toBeVisible();
+  await expect(cooking.getByText("Recepttotaal", { exact: true })).toBeVisible();
   await cooking.getByRole("button", { name: "Vraag over dit gerecht" }).click();
   await expect(page.getByLabel("Bericht aan je keukenassistent")).toHaveValue(/Testhutspot.*6 porties.*stap 1/);
   await page.getByRole("button", { name: "Assistent sluiten" }).click();
   await expect(cooking.getByText("Snijd de wortels.")).toBeVisible();
   await cooking.getByRole("button", { name: "Volgende stap" }).click();
-  await expect(cooking.getByText("Kook de wortels.")).toBeVisible();
+  await expect(cooking.getByText("Bak Wortel in Olijfolie.", { exact: true })).toBeVisible();
+  await expect(cooking.getByText("2 el", { exact: true })).toBeVisible();
+  await cooking.getByText("Alle ingrediënten", { exact: true }).click();
+  await expect(cooking.getByText("6 el", { exact: true })).toBeVisible();
   await cooking.getByRole("button", { name: "Klaar", exact: true }).click();
   await page.getByRole("button", { name: "Volgende dag" }).click();
   await page.getByRole("button", { name: "Opwarmen", exact: true }).click();
