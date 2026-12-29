@@ -101,14 +101,12 @@ export function formatAiRecipeContent<T extends Pick<Recipe, "ingredients" | "in
 }
 
 export function normalizeRecipeIngredientNames<T extends Pick<Recipe, "ingredients" | "instructions">>(recipe: T): T {
-  const names = new Map(recipe.ingredients.map(item => [ingredientNameKey(item.name), capitalizeIngredient(singularIngredientName(item.name))]));
+  const names = new Set(recipe.ingredients.map(item => ingredientNameKey(item.name)));
   return {
     ...recipe,
-    ingredients: recipe.ingredients.map(item => ({ ...item, name: names.get(ingredientNameKey(item.name))! })),
-    instructions: recipe.instructions.replace(/\{([^{}:\n]+)(:[^{}\n]*)?\}/g, (original, name: string, quantity = "") => {
-      const match = names.get(ingredientNameKey(name));
-      return match ? `{${match}${quantity}}` : original;
-    }),
+    ingredients: recipe.ingredients.map(item => ({ ...item, name: capitalizeIngredient(singularIngredientName(item.name)) })),
+    instructions: recipe.instructions.replace(/\{([^{}:\n]+)(:[^{}\n]*)?\}/g, (original, name: string, quantity = "") =>
+      names.has(ingredientNameKey(name)) ? `{${singularIngredientName(name)}${quantity}}` : original),
   };
 }
 
