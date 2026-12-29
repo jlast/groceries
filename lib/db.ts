@@ -1,3 +1,5 @@
+import { ingredientNameKey } from "./ingredient-names";
+import { normalizeRecipeIngredientNames } from "./schema";
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -52,9 +54,28 @@ export type State = {
   weeklyRotations?: WeeklyRotation[];
   menuProposals?: MenuProposal[];
 };
+function normalizeStoredKeys<T>(values: Record<string, T>, normalize: (key: string) => string) {
+  const result = { ...values };
+  for (const [key, value] of Object.entries(values)) {
+    const normalized = normalize(key);
+    if (normalized === key) continue;
+    if (!Object.hasOwn(result, normalized)) result[normalized] = value;
+    delete result[key];
+  }
+  return result;
+}
+
 export function readState(): State & { revision: number } {
   const row = db().prepare("SELECT * FROM state WHERE id=1").get() as { revision: number; data: string };
-  return { ...JSON.parse(row.data), revision: row.revision };
+  const state = JSON.parse(row.data) as State;
+  state.recipes = state.recipes.map(normalizeRecipeIngredientNames);
+  if (state.menuProposals) state.menuProposals = state.menuProposals.map(proposal => ({ ...proposal, recipe: normalizeRecipeIngredientNames(proposal.recipe) }));
+  if (state.jumboProducts) state.jumboProducts = normalizeStoredKeys(state.jumboProducts, key => {
+    const separator = key.lastIndexOf("|");
+    return separator < 0 ? key : ingredientNameKey(key.slice(0, separator)) + key.slice(separator);
+  });
+  state.checked = normalizeStoredKeys(state.checked, key => key.replace(/^(\d{4}-\d{2}-\d{2}\|)(.+)(\|(?:g|ml|pcs|tsp|tbsp):.+)$/, (_, week, name, suffix) => week + ingredientNameKey(name) + suffix));
+  return { ...state, revision: row.revision };
 }
 export class ConflictError extends Error { constructor() { super("Het huishouden is gewijzigd terwijl je aan het bewerken was. Vernieuw de pagina en probeer het opnieuw."); } }
 export function menuRuns(): MenuRun[] { return db().prepare("SELECT week,status,started_at,finished_at,message,attempts,lease_until,source FROM menu_runs ORDER BY week DESC LIMIT 20").all() as unknown as MenuRun[]; }

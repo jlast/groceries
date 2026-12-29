@@ -1,10 +1,11 @@
+import { singularIngredientName } from "./ingredient-names";
 import type { Ingredient } from "./schema";
 import type { JumboProduct } from "./jumbo-products";
 
 export type ProductMatch = { key: string; ingredient: Ingredient; candidates: JumboProduct[]; selected: JumboProduct | null; reason: string };
-const aliases: Record<string, string> = { snoeptomaten: "snacktomaat", snoeptomaatjes: "snacktomaat", snacktomaten: "snacktomaat", snacktomaatjes: "snacktomaat", tomaatjes: "snacktomaat", tomaten: "tomaat", eieren: "ei", uien: "ui", wortelen: "wortel", aardappelen: "aardappel", halfvolle: "halfvol", volle: "vol", magere: "mager" };
+const aliases: Record<string, string> = { snoeptomaten: "snacktomaat", snoeptomaat: "snacktomaat", snoeptomaatjes: "snacktomaat", snacktomaten: "snacktomaat", snacktomaatjes: "snacktomaat", tomaatjes: "snacktomaat", tomaten: "tomaat", eieren: "ei", uien: "ui", wortelen: "wortel", aardappelen: "aardappel", halfvolle: "halfvol", volle: "vol", magere: "mager" };
 function words(value: string) {
-  return value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\d+(?:[.,]\d+)?\s*(?:kg|gram|g|milliliter|ml|liter|litre|l|stuks?)\b/g, " ").replace(/[^a-z]+/g, " ").split(/\s+/).filter(word => word && !["van", "de", "het", "een", "snackgroente"].includes(word)).map(word => aliases[word] ?? word);
+  return value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\d+(?:[.,]\d+)?\s*(?:kg|gram|g|milliliter|ml|liter|litre|l|stuks?)\b/g, " ").replace(/[^a-z]+/g, " ").split(/\s+/).filter(word => word && !["van", "de", "het", "een", "snackgroente"].includes(word)).map(word => Object.hasOwn(aliases, word) ? aliases[word] : singularIngredientName(word));
 }
 export function pack(value: string): { amount: number; unit: string } | null {
   const found = value.toLowerCase().match(/(?:^|[^\d.,])(?:(\d+)\s*x\s*)?(\d+(?:[.,]\d+)?)\s*(kg|g|ml|liter|l|stuks?)\s*$/);

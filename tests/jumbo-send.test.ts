@@ -49,20 +49,20 @@ beforeEach(() => {
 after(() => { server.close(); db().close(); for (const suffix of ["", "-wal", "-shm"]) rmSync(process.env.DATABASE_PATH! + suffix, { force: true }); });
 test("preparation saves certain matches, leaves ambiguous milk for a prompt, and performs no Jumbo writes", async () => {
   const result = await prepareProductBatch("2026-12-10", readState().revision, 0);
-  assert.equal(result.matches.find(match => match.key === "snoeptomaten|g")?.selected?.sku, "tomato");
+  assert.equal(result.matches.find(match => match.key === "snoeptomaat|g")?.selected?.sku, "tomato");
   assert.equal(result.matches.find(match => match.key === "melk|ml")?.selected, null);
-  assert.equal(readState().jumboProducts?.["snoeptomaten|g"].sku, "tomato"); assert.equal(writes, 0);
+  assert.equal(readState().jumboProducts?.["snoeptomaat|g"].sku, "tomato"); assert.equal(writes, 0);
   await assert.rejects(sendProductsToBasket("2026-12-10", result.revision), /Kies eerst een Jumbo-product/); assert.equal(writes, 0);
 });
 test("the send uses pack quantities and the active basket tool", async () => {
-  updateState(readState().revision, state => { state.jumboProducts = { "melk|ml": milk, "snoeptomaten|g": tomato }; });
+  updateState(readState().revision, state => { state.jumboProducts = { "melk|ml": milk, "snoeptomaat|g": tomato }; });
   const result = await sendProductsToBasket("2026-12-10", readState().revision);
   assert.deepEqual(sent, [{ sku: "milk", quantity: 1 }, { sku: "tomato", quantity: 1 }]);
   assert.equal(result.added, 2);
   assert.equal(db().prepare("SELECT count(*) AS n FROM email_events WHERE kind='list_ready'").get()?.n, 1);
 });
 test("an unconfirmed basket change does not send a success notification", async () => {
-  updateState(readState().revision, state => { state.jumboProducts = { "melk|ml": milk, "snoeptomaten|g": tomato }; });
+  updateState(readState().revision, state => { state.jumboProducts = { "melk|ml": milk, "snoeptomaat|g": tomato }; });
   rejectWrite = true;
   await assert.rejects(sendProductsToBasket("2026-12-10", readState().revision), /aantallen niet bevestigd/);
   assert.equal(writes, 1);

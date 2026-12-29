@@ -1,10 +1,10 @@
 import { numberRecipeSteps, type Ingredient } from "./schema";
+import { singularIngredientName } from "./ingredient-names";
 import { unitLabels } from "./locale";
 
 export const recipeStepGuidance = "In each step put ingredients from the recipe list in braces using their exact ingredient names, for example 'Bak {Ui} in {Olijfolie: 1 el}.' Use {Naam} for the full recipe amount and {Naam: hoeveelheid eenheid} for a partial amount, measured for the recipe's stated servings. Reference each ingredient at most once per step and keep units compatible with the ingredient list. Refer to prepared mixtures and unmeasured serving suggestions in plain text.";
 
 const marker = /\{([^{}\n]+)\}/g;
-const aliases: Record<string, string> = { aardappelen: "aardappel", aardappels: "aardappel", eieren: "ei", uien: "ui", wortelen: "wortel", wortels: "wortel", tomaten: "tomaat", champignons: "champignon", citroenen: "citroen" };
 const canonicalUnits = Object.keys(unitLabels) as Ingredient["unit"][];
 const unitAliases: Record<string, Ingredient["unit"]> = {
   gram: "g", kilogram: "kg", milliliter: "ml", liter: "l", stuk: "pcs", st: "pcs", theelepel: "tsp", eetlepel: "tbsp",
@@ -17,11 +17,11 @@ const units: Record<Ingredient["unit"], { base: "g" | "ml" | "pcs"; factor: numb
 };
 
 function nameKey(text: string) {
-  return text.toLocaleLowerCase("nl-NL").normalize("NFD").replace(/\p{M}/gu, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  return singularIngredientName(text).toLocaleLowerCase("nl-NL").normalize("NFD").replace(/\p{M}/gu, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
 function words(text: string) {
-  return nameKey(text).split(" ").filter(Boolean).map(word => Object.hasOwn(aliases, word) ? aliases[word] : word);
+  return nameKey(text).split(" ").filter(Boolean);
 }
 
 function partialAmount(value: string, ingredient: Ingredient) {

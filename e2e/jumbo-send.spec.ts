@@ -10,7 +10,7 @@ for (const cancel of [false, true]) test(cancel ? "cancelling an uncertain match
     const data = await (await route.fetch()).json();
     await route.fulfill({ json: { ...data, revision: data.revision + (prepared ? 1 : 0) + (chosen ? 1 : 0), meals: [], checked: {},
       manualItems: [{ id: "milk-flow", name: "Melk", amount: 1000, unit: "ml", manual: true, completed: false, sources: [] }, { id: "tomato-flow", name: "Snoeptomaten", amount: 500, unit: "g", manual: true, completed: false, sources: [] }],
-      jumboProducts: { ...(prepared ? { "snoeptomaten|g": tomato } : {}), ...(chosen ? { "melk|ml": milk } : {}) } } });
+      jumboProducts: { ...(prepared ? { "snoeptomaat|g": tomato } : {}), ...(chosen ? { "melk|ml": milk } : {}) } } });
   });
   await page.route("**/api/jumbo", async route => {
     if (route.request().method() === "GET") return route.fulfill({ json: { connected: true, configured: true, tools: [] } });
@@ -18,7 +18,7 @@ for (const cancel of [false, true]) test(cancel ? "cancelling an uncertain match
     if (body.operation === "prepareProducts") {
       prepared = true;
       return route.fulfill({ json: { revision: body.revision + 1, total: 2, next_offset: null, matches: [
-        { key: "snoeptomaten|g", ingredient: { name: "Snoeptomaten", amount: 500, unit: "g" }, selected: tomato, candidates: [tomato], reason: "Eenduidig" },
+        { key: "snoeptomaat|g", ingredient: { name: "Snoeptomaten", amount: 500, unit: "g" }, selected: tomato, candidates: [tomato], reason: "Eenduidig" },
         { key: "melk|ml", ingredient: { name: "Melk", amount: 1000, unit: "ml" }, selected: null, candidates: [milk, { ...milk, sku: "full", title: "Jumbo Volle Melk" }], reason: "Welke melkvariant bedoel je?" },
       ] } });
     }

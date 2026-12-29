@@ -1,11 +1,12 @@
 import type { Ingredient, Meal, PantryItem, Recipe, Settings, ShoppingItem, WeeklyRotation } from "./schema";
 import type { State } from "./db";
+import { ingredientNameKey } from "./ingredient-names";
 
 const conversion: Record<Ingredient["unit"], [Ingredient["unit"], number]> = {
   g: ["g", 1], kg: ["g", 1000], ml: ["ml", 1], l: ["ml", 1000], pcs: ["pcs", 1], tsp: ["tsp", 1], tbsp: ["tbsp", 1],
 };
 export function ingredientKey(item: Ingredient) {
-  return `${item.name.trim().toLowerCase().replace(/\s+/g, " ")}|${conversion[item.unit][0]}`;
+  return `${ingredientNameKey(item.name)}|${conversion[item.unit][0]}`;
 }
 export function amountInBase(item: Ingredient) { return item.amount * conversion[item.unit][1]; }
 export function shoppingForWeek(meals: Meal[], recipes: Recipe[], essentials: Settings["essentials"], pantry: PantryItem[],

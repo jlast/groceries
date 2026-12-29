@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cookingSteps, readableRecipeInstructions } from "../lib/recipe-steps";
-import type { Ingredient } from "../lib/schema";
+import { formatRecipeContent, type Ingredient } from "../lib/schema";
 
 const ingredients: Ingredient[] = [
   { name: "Rode ui", amount: 2, unit: "pcs" },
@@ -32,4 +32,16 @@ test("an ambiguous or invalid partial quantity is never displayed as a step amou
   assert.deepEqual(steps.map(step => step.ingredients.map(item => [item.amount, item.unit, item.recipeTotal])), [
     [[30, "ml", true]], [[30, "ml", true]], [[1, "tsp", false]], [[30, "ml", true]],
   ]);
+});
+
+test("ingredient names use the singular while cooking sentences and portions stay intact", () => {
+  const recipe = formatRecipeContent({ ingredients: [
+    { name: "Rode uien", amount: 2, unit: "pcs" as const },
+    { name: "Tomaten", amount: 3, unit: "pcs" as const },
+    { name: "Rode linzen", amount: 300, unit: "g" as const },
+  ], instructions: "Snijd de rode uien.\nBak {Rode uien: 1 stuk} met {Tomaten}." });
+  assert.deepEqual(recipe.ingredients.map(item => item.name), ["Rode ui", "Tomaat", "Rode linzen"]);
+  assert.match(recipe.instructions, /Snijd de rode uien/);
+  const steps = cookingSteps(recipe.instructions, recipe.ingredients);
+  assert.deepEqual(steps[1].ingredients.map(item => [item.name, item.amount]), [["Rode ui", 1], ["Tomaat", 3]]);
 });

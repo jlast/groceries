@@ -12,7 +12,7 @@ test("choose, remember, send and clear a real Jumbo product for a shopping ingre
   await page.route("**/api/state", async route => {
     if (route.request().method() !== "GET") return route.continue();
     const response = await route.fetch(); const data = await response.json();
-    await route.fulfill({ json: { ...data, revision: data.revision + offset, jumboProducts: selected ? { "snoeptomaten|g": product } : {} } });
+    await route.fulfill({ json: { ...data, revision: data.revision + offset, jumboProducts: selected ? { "snoeptomaat|g": product } : {} } });
   });
   await page.route("**/api/jumbo", async route => {
     if (route.request().method() === "GET") return route.fulfill({ json: { connected: true, configured: true, tools: [] } });

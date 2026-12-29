@@ -187,6 +187,33 @@ test("editing from a recipe binds new and follow-up requests to its saved ID", a
   }
 });
 
+test("saved plural recipe ingredients keep their cooking links, shopping ticks and Jumbo choices", () => {
+  const before = readState();
+  const recipe = { ...before.recipes[0], id: "legacy-onion", title: "Uiengerecht",
+    servings: 2, ingredients: [{ name: "Uien", amount: 2, unit: "pcs" as const }],
+    instructions: "Bak {Uien: 1 stuk} en bewaar de rest.",
+  };
+  const week = "2026-12-07";
+  const { revision, ...oldState } = before;
+  const raw = { ...oldState, recipes: [...oldState.recipes, recipe], meals: [...oldState.meals,
+    { id: "legacy-onion-meal", date: week, recipeId: recipe.id, slot: "lunch", servings: 2 }],
+    checked: { ...oldState.checked, [week + "|uien|pcs:2"]: true },
+    jumboProducts: { ...oldState.jumboProducts, "uien|pcs": { sku: "legacy-onion-sku" } },
+  };
+  const setRawState = db().prepare("UPDATE state SET data=? WHERE id=1");
+  try {
+    setRawState.run(JSON.stringify(raw));
+    const state = readState();
+    assert.equal(state.recipes.at(-1)?.ingredients[0].name, "Ui");
+    assert.equal(state.recipes.at(-1)?.instructions, "Bak {Ui: 1 stuk} en bewaar de rest.");
+    assert.equal(weekShopping(state, week).find(item => item.name === "Ui")?.completed, true);
+    assert.equal(state.jumboProducts?.["ui|pcs"].sku, "legacy-onion-sku");
+  } finally {
+    setRawState.run(JSON.stringify(oldState));
+  }
+  assert.equal(readState().revision, revision);
+});
+
 test("AI shopping additions also accept Dutch unit names", async () => {
   const before = readState();
   globalThis.fetch = async () => Response.json({ usage: { prompt_tokens: 20, completion_tokens: 20 }, choices: [{ message: { tool_calls: [{ function: { name: "add_shopping_item", arguments: JSON.stringify({ name: "Melk", amount: 1.5, unit: "liter" }) } }] } }] });
