@@ -23,8 +23,13 @@ jobs:
       HOUSEHOLD_INVITE_CODE: ${{ secrets.HOUSEHOLD_INVITE_CODE }}
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       EMAIL_FROM: ${{ vars.EMAIL_FROM || 'jeroenvanderlast@gmail.com' }}
+      # Last successful Jumbo build (2026-12-20), upstream 7913bad2725b35b4c427425cce630102bc4bcb64.
+      JUMBO_REFERENCE_APP_SHA: 3da5ce1b94a9aea9ef1a84642070166d28400736
+      JUMBO_DIGEST: sha256:9d08bf7dc27a278549136f1657e3434c3915945680018ee14b0d857fd0f5317d
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Check deployment settings
         env:
           AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
@@ -75,20 +80,35 @@ jobs:
         run: python3 -m unittest discover -s deploy -p 'test_*.py' -v
       - name: Build the production image
         run: docker build --platform linux/amd64 -t "weektable-build:$GITHUB_SHA" .
-      - uses: actions/checkout@v4
-        with:
-          repository: Robert-SD/jumbo-mcp
-          ref: 7913bad2725b35b4c427425cce630102bc4bcb64
-          path: data/jumbo-build
-          persist-credentials: false
-      - name: Build the pinned Jumbo MCP image with saved-list tools
+      - name: Guard against changes to the pinned Jumbo image inputs
         run: |
-          docker build --platform linux/amd64 --file deploy/jumbo.Dockerfile \
-            --build-context jumbo-source=./data/jumbo-build --tag "jumbo-build:$GITHUB_SHA" .
+          git diff --quiet "$JUMBO_REFERENCE_APP_SHA" HEAD -- \
+            deploy/jumbo.Dockerfile deploy/jumbo-server.mjs deploy/jumbo-saved-lists.mjs \
+            deploy/jumbo-list-sync.mjs deploy/jumbo-products.mjs || {
+              echo 'Jumbo image inputs changed; build and verify a new image and update its pin.' >&2
+              exit 1
+            }
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
+      - name: Verify the previously deployed Jumbo image exists before rollout
+        run: |
+          set -euo pipefail
+          test "$(aws sts get-caller-identity --query Account --output text)" = '006123894409'
+          JUMBO_REPOSITORY_URI=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" \
+            --query 'Stacks[0].Outputs[?OutputKey==`JumboRepositoryUri`].OutputValue | [0]' --output text)
+          if [ -z "$JUMBO_REPOSITORY_URI" ] || [ "$JUMBO_REPOSITORY_URI" = None ]; then
+            echo "Could not resolve the existing Jumbo registry; stopping before production changes." >&2
+            exit 1
+          fi
+          FOUND_DIGEST=$(aws ecr batch-get-image --repository-name "${JUMBO_REPOSITORY_URI#*/}" \
+            --image-ids imageDigest="$JUMBO_DIGEST" --query 'images[0].imageId.imageDigest' --output text)
+          test "$FOUND_DIGEST" = "$JUMBO_DIGEST" || {
+            echo 'Trusted Jumbo image is not available; stopping before production changes.' >&2
+            exit 1
+          }
+          echo "JUMBO_IMAGE=$JUMBO_REPOSITORY_URI@$JUMBO_DIGEST" >> "$GITHUB_ENV"
       - name: Create or update AWS hosting
         run: |
           test "$(aws sts get-caller-identity --query Account --output text)" = '006123894409'
@@ -177,14 +197,11 @@ jobs:
       - uses: aws-actions/amazon-ecr-login@v2
       - name: Push the production image
         run: |
+          test "$JUMBO_IMAGE" = "$JumboRepositoryUri@$JUMBO_DIGEST"
           APP_IMAGE="$RepositoryUri:$GITHUB_SHA"
           docker tag "weektable-build:$GITHUB_SHA" "$APP_IMAGE"
           docker push "$APP_IMAGE"
           echo "APP_IMAGE=$APP_IMAGE" >> "$GITHUB_ENV"
-          JUMBO_IMAGE="$JumboRepositoryUri:$GITHUB_SHA"
-          docker tag "jumbo-build:$GITHUB_SHA" "$JUMBO_IMAGE"
-          docker push "$JUMBO_IMAGE"
-          echo "JUMBO_IMAGE=$JUMBO_IMAGE" >> "$GITHUB_ENV"
       - name: Deploy through AWS Systems Manager
         run: python3 deploy/run-deploy.py
       - name: Verify the public HTTPS endpoint
