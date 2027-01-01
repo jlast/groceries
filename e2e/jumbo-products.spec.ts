@@ -20,7 +20,7 @@ test("choose, remember, send and clear a real Jumbo product for a shopping ingre
     if (route.request().method() === "GET") return route.fulfill({ json: { connected: true, configured: true, tools: [] } });
     const body = route.request().postDataJSON();
     if (body.operation === "prepareProducts") return route.fulfill({ json: { revision: body.revision, matches: [], total: 1, next_offset: null } });
-    if (body.operation === "productOptions") return route.fulfill({ json: { products: [product, { ...product, sku: "unavailable", title: "Ander product", is_available: false }] } });
+    if (body.operation === "productOptions") return route.fulfill({ json: { products: [product, { ...product, sku: "unavailable", title: "Jumbo Snoeptomaten 250 g", is_available: false }] } });
     if (body.operation === "selectProduct") {
       expect(body.ingredient).toEqual({ name: "Snoeptomaten", unit: "g" });
       expect(body).not.toHaveProperty("price"); expect(body).not.toHaveProperty("title");
@@ -39,12 +39,13 @@ test("choose, remember, send and clear a real Jumbo product for a shopping ingre
   if (await closeAssistant.isVisible()) await closeAssistant.click();
   await page.getByRole("button", { name: "Jumbo-product kiezen voor Snoeptomaten", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Jumbo-product kiezen" });
-  await expect(dialog.getByRole("button", { name: "Kies Jumbo Snoeptomaten" })).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "Kies Ander product" })).toBeDisabled();
-  await expect(dialog.getByRole("button", { name: "Kies Jumbo Snoeptomaten" }).getByText("500 g", { exact: true })).toBeVisible();
-  await expect.poll(() => dialog.getByRole("button", { name: "Kies Jumbo Snoeptomaten" }).locator("img")
+  const tomatoChoice = dialog.getByRole("button", { name: "Kies Jumbo Snoeptomaten", exact: true });
+  await expect(tomatoChoice).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Kies Jumbo Snoeptomaten 250 g", exact: true })).toBeDisabled();
+  await expect(tomatoChoice.getByText("500 g", { exact: true })).toBeVisible();
+  await expect.poll(() => tomatoChoice.locator("img")
     .evaluate(img => img instanceof HTMLImageElement && img.naturalWidth > 0)).toBe(true);
-  await dialog.getByRole("button", { name: "Kies Jumbo Snoeptomaten" }).click();
+  await tomatoChoice.click();
   await expect(dialog).toHaveCount(0);
   await expect(page.locator(".selected-jumbo-product").filter({ hasText: product.title })).toBeVisible();
   await page.reload();
@@ -62,6 +63,44 @@ test("choose, remember, send and clear a real Jumbo product for a shopping ingre
   await dialog.screenshot({ path: "test-results/jumbo-product-picker-mobile.png" });
   await dialog.getByRole("button", { name: "Productkeuze vergeten" }).click();
   await expect(page.locator(".selected-jumbo-product")).toHaveCount(0);
+});
+
+test("Jumbo search starts with the right ingredient and keeps deliberate alternatives searchable", async ({ page }) => {
+  const headers = { Origin: "http://127.0.0.1:3100" };
+  const registered = await page.request.post("/api/auth", {
+    headers, data: { mode: "register", name: "Jumbo Fruit Cook", password: "a-good-long-test-password", invite: "e2e-household-invite" },
+  });
+  expect(registered.ok()).toBe(true);
+  const state = await (await page.request.get("/api/state")).json();
+  const added = await page.request.post("/api/state", {
+    headers, data: { revision: state.revision, action: { type: "manualItem", item: { name: "Aardbeien", amount: 250, unit: "g" } } },
+  });
+  expect(added.ok()).toBe(true);
+  const mix = { ...product, sku: "mix", title: "Dr. Oetker Kwarktaart Aardbeismaak Bakmix 440 g", pack_size: "440 g", image: null };
+  await page.route("**/api/jumbo", async route => {
+    if (route.request().method() === "GET") return route.fulfill({ json: { connected: true, configured: true, tools: [] } });
+    const body = route.request().postDataJSON();
+    expect(body.operation).toBe("productOptions");
+    const fruits = [
+      { ...mix, sku: "large", title: "Jumbo Nederlandse Aardbeien 400 g", pack_size: "400 g", price: 599, promo_price: null },
+      { ...mix, sku: "frozen", title: "Jumbo Vriesverse Aardbeien 750 g", pack_size: "750 g", price: 339, promo_price: null },
+      { ...mix, sku: "small", title: "Jumbo Nederlandse Aardbeien 250 g", pack_size: "250 g", price: 399, promo_price: null },
+    ];
+    return route.fulfill({ json: { products: body.query === "Bakmix" ? [mix] : [mix, ...fruits] } });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Bestelling", exact: true }).first().click();
+  await page.getByRole("button", { name: /^Boodschappenlijst/ }).click();
+  await page.getByRole("button", { name: "Jumbo-product kiezen voor Aardbeien", exact: true }).click();
+  const picker = page.getByRole("dialog", { name: "Jumbo-product kiezen", exact: true });
+  const options = picker.getByRole("button", { name: /^Kies / });
+  await expect(options).toHaveCount(3);
+  await expect(options.nth(0)).toHaveAttribute("aria-label", "Kies Jumbo Nederlandse Aardbeien 250 g");
+  await expect(options.nth(1)).toHaveAttribute("aria-label", "Kies Jumbo Nederlandse Aardbeien 400 g");
+  await expect(options.nth(2)).toContainText("Alternatief");
+  await picker.getByRole("textbox", { name: "Jumbo-product zoeken" }).fill("Bakmix");
+  await picker.getByRole("button", { name: "Zoeken", exact: true }).click();
+  await expect(picker.getByRole("button", { name: `Kies ${mix.title}` })).toBeVisible();
 });
 
 test("recipe preselection shows catalogue photos before ordering and offers manual review on mobile", async ({ page }) => {

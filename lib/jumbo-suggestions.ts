@@ -5,40 +5,49 @@ import type { JumboProduct } from "./jumbo-products";
 import { amountInBase, ingredientKey } from "./planning";
 import type { Ingredient, Recipe } from "./schema";
 
-type Suggestion = Omit<ProductMatch, "key" | "ingredient">;
-type CachedSuggestion = { candidates: string; selected: string | null };
+type CachedSuggestion = { candidates: string; selected: string | null; checked_at: number };
 const maxAge = 6 * 60 * 60 * 1000;
-const pending = new Map<string, Promise<Suggestion>>();
-const chosenReason = "Automatisch gekozen op naam en verpakking.";
+const cachePrefix = "v2:";
+const pending = new Map<string, Promise<JumboProduct[]>>();
 
-export function cachedProductSuggestion(key: string): Suggestion | undefined {
-  const row = db().prepare("SELECT candidates, selected FROM jumbo_suggestions WHERE ingredient_key=? AND checked_at>?")
-    .get(key, Date.now() - maxAge) as CachedSuggestion | undefined;
-  if (!row) return;
-  const candidates = JSON.parse(row.candidates) as JumboProduct[];
-  const selected = row.selected ? JSON.parse(row.selected) as JumboProduct : null;
-  return { candidates, selected, reason: selected ? chosenReason : "Kies zelf een passend product." };
+function readCache(key: string) {
+  return db().prepare("SELECT candidates, selected, checked_at FROM jumbo_suggestions WHERE ingredient_key=? AND checked_at>?")
+    .get(cachePrefix + key, Date.now() - maxAge) as CachedSuggestion | undefined;
+}
+
+export function cachedProductSuggestion(ingredient: Ingredient) {
+  const cached = readCache(ingredientKey(ingredient));
+  if (cached) return chooseProductMatch(ingredient, JSON.parse(cached.candidates) as JumboProduct[]);
 }
 
 export function productSuggestions(): Record<string, JumboProduct> {
-  const rows = db().prepare("SELECT ingredient_key, selected FROM jumbo_suggestions WHERE selected IS NOT NULL AND checked_at>?")
-    .all(Date.now() - maxAge) as { ingredient_key: string; selected: string }[];
-  return Object.fromEntries(rows.map(row => [row.ingredient_key, JSON.parse(row.selected) as JumboProduct]));
+  const rows = db().prepare("SELECT ingredient_key, selected FROM jumbo_suggestions WHERE ingredient_key GLOB ? AND selected IS NOT NULL AND checked_at>?")
+    .all(cachePrefix + "*", Date.now() - maxAge) as { ingredient_key: string; selected: string }[];
+  return Object.fromEntries(rows.map(row => [row.ingredient_key.slice(cachePrefix.length), JSON.parse(row.selected) as JumboProduct]));
 }
 
-function findSuggestion(key: string, ingredient: Ingredient): Promise<Suggestion> {
-  const existing = pending.get(key);
-  if (existing) return existing;
-  const lookup = (async () => {
-    const candidates = await searchJumboProducts(ingredient.name, AbortSignal.timeout(10000));
-    const { selected, reason } = chooseProductMatch(ingredient, candidates);
+async function findSuggestion(key: string, ingredient: Ingredient, cached: CachedSuggestion | undefined) {
+  let candidates: JumboProduct[];
+  if (cached) candidates = JSON.parse(cached.candidates) as JumboProduct[];
+  else {
+    let lookup = pending.get(key);
+    if (!lookup) {
+      lookup = searchJumboProducts(ingredient.name, AbortSignal.timeout(10000)).finally(() => pending.delete(key));
+      pending.set(key, lookup);
+    }
+    candidates = await lookup;
+  }
+  const match = chooseProductMatch(ingredient, candidates);
+  const selected = match.selected ? JSON.stringify(match.selected) : null;
+  if (!cached) {
     db().prepare(`INSERT INTO jumbo_suggestions (ingredient_key, candidates, selected, checked_at) VALUES (?, ?, ?, ?)
       ON CONFLICT(ingredient_key) DO UPDATE SET candidates=excluded.candidates, selected=excluded.selected, checked_at=excluded.checked_at`)
-      .run(key, JSON.stringify(candidates), selected ? JSON.stringify(selected) : null, Date.now());
-    return { candidates, selected, reason: selected ? chosenReason : reason };
-  })().finally(() => pending.delete(key));
-  pending.set(key, lookup);
-  return lookup;
+      .run(cachePrefix + key, JSON.stringify(candidates), selected, Date.now());
+  } else if (cached.selected !== selected) {
+    db().prepare("UPDATE jumbo_suggestions SET selected=? WHERE ingredient_key=? AND checked_at=?")
+      .run(selected, cachePrefix + key, cached.checked_at);
+  }
+  return match;
 }
 
 export async function preselectProducts(ingredients: Ingredient[], saved: State["jumboProducts"]): Promise<ProductMatch[]> {
@@ -50,9 +59,8 @@ export async function preselectProducts(ingredients: Ingredient[], saved: State[
       const product = saved?.[key];
       if (product) return { key, ingredient, selected: product, candidates: [], reason: "Je bewaarde productkeuze." };
       try {
-        const cached = cachedProductSuggestion(key);
-        if (cached) return { key, ingredient, ...cached };
-        if (!deadline.aborted) return { key, ingredient, ...await findSuggestion(key, ingredient) };
+        const cached = readCache(key);
+        if (cached || !deadline.aborted) return { key, ingredient, ...await findSuggestion(key, ingredient, cached) };
       } catch {
         // A temporary catalogue failure should leave the ingredient available for manual search.
       }

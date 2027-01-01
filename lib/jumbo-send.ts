@@ -25,7 +25,7 @@ export async function prepareProductBatch(week: string, revision: number, offset
   const batch = demands.slice(offset, offset + 5), signal = AbortSignal.timeout(50000), matches: ProductMatch[] = [];
   const preferred = batch.map(({ key, ingredient }) => {
     const saved = state.jumboProducts?.[key];
-    return { key, ingredient, saved, preselected: saved ? null : cachedProductSuggestion(key)?.selected };
+    return { key, ingredient, saved, preselected: saved ? null : cachedProductSuggestion(ingredient)?.selected };
   });
   const skus = [...new Set(preferred.flatMap(({ saved, preselected }) => {
     const product = saved ?? preselected;
@@ -39,12 +39,12 @@ export async function prepareProductBatch(week: string, revision: number, offset
       matches.push({ key, ingredient, candidates: [product], selected: product, reason: saved ? "Je bewaarde productkeuze." : "Vooraf gekozen bij je boodschappen." });
       continue;
     }
-    const candidates = await searchJumboProducts(ingredient.name, signal);
-    const choice = prior ? {
-      selected: null,
-      reason: product?.is_available ? "Kies een product met een passende verpakkingsgrootte." : "Het gekozen product is niet beschikbaar. Kies een vervanger.",
-    } : chooseProductMatch(ingredient, candidates);
-    matches.push({ key, ingredient, candidates, ...choice });
+    const choice = chooseProductMatch(ingredient, await searchJumboProducts(ingredient.name, signal));
+    if (prior) {
+      choice.selected = null;
+      choice.reason = product?.is_available ? "Kies een product met een passende verpakkingsgrootte." : "Het gekozen product is niet beschikbaar. Kies een vervanger.";
+    }
+    matches.push({ key, ingredient, ...choice });
   }
   // Checking the revision after reads prevents saving choices for an outdated shopping draft.
   if (readState().revision !== revision) throw new ConflictError();

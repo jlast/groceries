@@ -5,10 +5,11 @@ import { apiError, checkOrigin, readJson } from "@/lib/http";
 import { callJumbo, getJumboProducts, jumboStatus, searchJumboProducts } from "@/lib/jumbo";
 import { readState } from "@/lib/db";
 import { jumboBasketSchema, withBasketImages } from "@/lib/jumbo-basket";
+import { rankJumboProducts } from "@/lib/jumbo-matching";
 import { ingredientSchema } from "@/lib/schema";
 import { selectJumboProduct } from "@/lib/jumbo-selection";
 import { prepareProductBatch, productDemands, sendProductsToBasket } from "@/lib/jumbo-send";
-import { preselectProducts, productSuggestions, recipeProductSuggestions } from "@/lib/jumbo-suggestions";
+import { preselectProducts, recipeProductSuggestions } from "@/lib/jumbo-suggestions";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function GET() {
@@ -40,13 +41,17 @@ export async function POST(request: Request) {
       return NextResponse.json(withBasketImages(basket, known));
     }
     if (data.operation === "list") return NextResponse.json(await callJumbo("jumbo_read_shopping_list"));
-    if (data.operation === "search" || data.operation === "productOptions") return NextResponse.json({ products: await searchJumboProducts(data.query) });
+    if (data.operation === "search") {
+      const products = await searchJumboProducts(data.query);
+      return NextResponse.json({ products: rankJumboProducts(data.query, products).map(match => match.product) });
+    }
+    if (data.operation === "productOptions") return NextResponse.json({ products: await searchJumboProducts(data.query) });
     if (data.operation === "selectProduct") return NextResponse.json(await selectJumboProduct(data.revision, data.ingredient, data.sku));
     if (data.operation === "recipeSuggestions") return NextResponse.json(await recipeProductSuggestions(data.recipeId));
     if (data.operation === "weekSuggestions") {
       const state = readState();
-      await preselectProducts(productDemands(state, data.week).slice(0, 100).map(demand => demand.ingredient), state.jumboProducts);
-      return NextResponse.json({ suggestions: productSuggestions() });
+      const matches = await preselectProducts(productDemands(state, data.week).slice(0, 100).map(demand => demand.ingredient), state.jumboProducts);
+      return NextResponse.json({ suggestions: Object.fromEntries(matches.flatMap(match => match.selected ? [[match.key, match.selected]] : [])) });
     }
     if (data.operation === "prepareProducts") return NextResponse.json(await prepareProductBatch(data.week, data.revision, data.offset));
     return NextResponse.json(await sendProductsToBasket(data.week, data.revision));

@@ -7,9 +7,14 @@ process.env.DATABASE_PATH = `./data/test-send-${randomUUID()}.sqlite`;
 process.env.JUMBO_MCP_TOKEN = "send-fixture";
 const { db, readState, updateState } = await import("../lib/db");
 const { prepareProductBatch, sendProductsToBasket } = await import("../lib/jumbo-send");
-const { preselectRecipeProducts, productSuggestions } = await import("../lib/jumbo-suggestions");
+const { preselectProducts, preselectRecipeProducts, productSuggestions } = await import("../lib/jumbo-suggestions");
 const tomato = { sku: "tomato", title: "Jumbo Snoeptomaten", pack_size: "500 g", image: "https://images.jumbo.com/tomato.png", price: 199, promo_price: null, is_available: true };
 const milk = { ...tomato, sku: "milk", title: "Jumbo Halfvolle Melk", pack_size: "1 l" };
+const strawberries = [
+  { ...tomato, sku: "mix", title: "Kwarktaart Aardbeismaak Bakmix 440 g", pack_size: "440 g" },
+  { ...tomato, sku: "strawberry-400", title: "Jumbo Nederlandse Aardbeien 400 g", pack_size: "400 g" },
+  { ...tomato, sku: "strawberry-250", title: "Jumbo Nederlandse Aardbeien 250 g", pack_size: "250 g" },
+];
 let writes = 0, onSearch: ((query: string) => void) | undefined;
 let tomatoAvailable = true;
 let sent: { sku: string; quantity: number }[] = [], rejectWrite = false;
@@ -22,7 +27,12 @@ const server = createServer(async (req, res) => {
   if (body.method === "initialize") result = { protocolVersion: body.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "send-fixture", version: "1" } };
   else {
     const { name, arguments: args } = body.params; let data;
-    if (name === "jumbo_search_catalog") { onSearch?.(args.query); data = { products: args.query.toLowerCase().includes("melk") ? [milk, { ...milk, sku: "full", title: "Jumbo Volle Melk" }] : [tomato] }; }
+    if (name === "jumbo_search_catalog") {
+      onSearch?.(args.query);
+      const query = args.query.toLowerCase();
+      const products = query.includes("melk") ? [milk, { ...milk, sku: "full", title: "Jumbo Volle Melk" }] : query.includes("aardbei") ? strawberries : [tomato];
+      data = { products };
+    }
     else if (name === "jumbo_get_products") data = { products: [milk, { ...tomato, is_available: tomatoAvailable }].filter(product => args.skus.includes(product.sku)) };
     else {
       assert.equal(name, "jumbo_fill_basket");
@@ -108,5 +118,24 @@ test("recipe preselection skips staples, reuses choices, and checks stock before
   const rechecked = await prepareProductBatch("2026-12-10", prepared.revision, 0);
   assert.match(rechecked.matches.find(match => match.key === "snoeptomaat|g")?.reason ?? "", /niet beschikbaar/);
   assert.equal(rechecked.matches.every(match => !match.selected), true);
+  assert.equal(writes, 0);
+});
+
+test("cached catalogue results are ranked again when a recipe needs another package size", async () => {
+  const ingredient = { name: "Aardbeien", amount: 250, unit: "g" as const };
+  const legacy = JSON.stringify(strawberries[0]);
+  db().prepare("INSERT INTO jumbo_suggestions (ingredient_key, candidates, selected, checked_at) VALUES (?, ?, ?, ?)")
+    .run("aardbei|g", JSON.stringify(strawberries), legacy, Date.now());
+  assert.equal(productSuggestions()["aardbei|g"], undefined);
+  const queries: string[] = [];
+  onSearch = query => { queries.push(query); };
+
+  const small = await preselectProducts([ingredient], {});
+  const large = await preselectProducts([{ ...ingredient, amount: 350 }], {});
+  assert.deepEqual(queries, ["Aardbeien"]);
+  assert.deepEqual(small[0].candidates.map(item => item.sku), ["strawberry-250", "strawberry-400"]);
+  assert.equal(small[0].selected?.sku, "strawberry-250");
+  assert.equal(large[0].selected?.sku, "strawberry-400");
+  assert.equal(productSuggestions()["aardbei|g"].sku, "strawberry-400");
   assert.equal(writes, 0);
 });

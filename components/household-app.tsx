@@ -455,7 +455,7 @@ export default function HouseholdApp() {
       </div>
     </Modal>}
     {dialog?.kind === "recipeProducts" && <RecipeJumboProducts key={dialog.recipe.id} recipeId={dialog.recipe.id} title={dialog.recipe.title} saved={data.jumboProducts} choose={match => setProductItem({ ...match.ingredient, match })} close={() => setDialog(null)} />}
-    {productItem && <JumboProductPicker key={pickerKey} item={productItem} selected={pickerProduct} revision={productSend?.revision ?? data.revision}
+    {productItem && <JumboProductPicker key={pickerKey} item={productItem} selected={pickerProduct} preferredSku={savedProduct?.sku} revision={productSend?.revision ?? data.revision}
       initialProducts={!pickerMatch?.selected && pickerMatch?.candidates.length ? pickerMatch.candidates : undefined} explanation={pickerMatch?.reason} allowClear={!!savedProduct && !productSend} select={chooseProduct}
       close={() => { productFlowToken.current++; setProductItem(null); if (productSend) { setProductSend(null); setNotice("Versturen geannuleerd. Er zijn geen producten verstuurd."); } }} />}
     {dialog && dialog.kind !== "recipeActions" && dialog.kind !== "recipeProducts" && <Modal recipe={dialog.kind === "recipe"} title={dialog.kind === "recipe" ? dialog.recipe ? "Recept bewerken" : "Nieuw recept" : dialog.kind === "meal" ? "Maaltijd plannen" : dialog.pantry ? "Voorraad toevoegen" : "Product toevoegen"} close={() => setDialog(null)}>
