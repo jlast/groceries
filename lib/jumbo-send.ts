@@ -1,11 +1,11 @@
 import { ConflictError, readState, updateState, weekShopping } from "./db";
 import { amountInBase, ingredientKey } from "./planning";
-import { callJumbo } from "./jumbo";
-import { jumboProductResultsSchema } from "./jumbo-products";
-import { chooseProductMatch, pack, type ProductMatch } from "./jumbo-matching";
+import { callJumbo, getJumboProducts, searchJumboProducts } from "./jumbo";
+import { chooseProductMatch, packageQuantity, type ProductMatch } from "./jumbo-matching";
+import { cachedProductSuggestion } from "./jumbo-suggestions";
 import type { Ingredient } from "./schema";
 import { z } from "zod";
-import { jumboBasketSchema } from "./jumbo-basket";
+import { jumboBasketSchema, withBasketImages } from "./jumbo-basket";
 import { notify } from "./notifications";
 
 export function productDemands(state: ReturnType<typeof readState>, week: string) {
@@ -23,14 +23,27 @@ export async function prepareProductBatch(week: string, revision: number, offset
   if (!demands.length) throw new Error("Er zijn geen niet-afgevinkte boodschappen om te versturen.");
   if (demands.length > 100) throw new Error("Verstuur maximaal 100 verschillende boodschappen tegelijk.");
   const batch = demands.slice(offset, offset + 5), signal = AbortSignal.timeout(50000), matches: ProductMatch[] = [];
-  for (const { key, ingredient } of batch) {
+  const preferred = batch.map(({ key, ingredient }) => {
     const saved = state.jumboProducts?.[key];
-    if (saved) {
-      const current = jumboProductResultsSchema.parse(await callJumbo("jumbo_get_products", { skus: [saved.sku] }, signal)).products.find(product => product.sku === saved.sku);
-      if (current?.is_available) { matches.push({ key, ingredient, candidates: [current], selected: current, reason: "Je bewaarde productkeuze." }); continue; }
+    return { key, ingredient, saved, preselected: saved ? null : cachedProductSuggestion(key)?.selected };
+  });
+  const skus = [...new Set(preferred.flatMap(({ saved, preselected }) => {
+    const product = saved ?? preselected;
+    return product ? [product.sku] : [];
+  }))];
+  const current = skus.length ? await getJumboProducts(skus, signal) : [];
+  for (const { key, ingredient, saved, preselected } of preferred) {
+    const prior = saved ?? preselected;
+    const product = current.find(item => item.sku === prior?.sku);
+    if (product?.is_available && packageQuantity(ingredient, product) != null) {
+      matches.push({ key, ingredient, candidates: [product], selected: product, reason: saved ? "Je bewaarde productkeuze." : "Vooraf gekozen bij je boodschappen." });
+      continue;
     }
-    const candidates = jumboProductResultsSchema.parse(await callJumbo("jumbo_search_catalog", { query: ingredient.name }, signal)).products;
-    const choice = saved ? { selected: null, reason: "Je bewaarde product is niet beschikbaar. Kies een vervanger." } : chooseProductMatch(ingredient, candidates);
+    const candidates = await searchJumboProducts(ingredient.name, signal);
+    const choice = prior ? {
+      selected: null,
+      reason: product?.is_available ? "Kies een product met een passende verpakkingsgrootte." : "Het gekozen product is niet beschikbaar. Kies een vervanger.",
+    } : chooseProductMatch(ingredient, candidates);
     matches.push({ key, ingredient, candidates, ...choice });
   }
   // Checking the revision after reads prevents saving choices for an outdated shopping draft.
@@ -51,11 +64,8 @@ export async function sendProductsToBasket(week: string, revision: number) {
     for (const { key, ingredient } of demands) {
       const product = state.jumboProducts?.[key];
       if (!product) throw new Error(`Kies eerst een Jumbo-product voor ${ingredient.name}.`);
-      const size = pack(product.pack_size ?? "") ?? pack(product.title);
-      const volume = ingredient.unit === "tsp" ? ingredient.amount * 5 : ingredient.unit === "tbsp" ? ingredient.amount * 15 : ingredient.amount;
-      const unit = ingredient.unit === "tsp" || ingredient.unit === "tbsp" ? "ml" : ingredient.unit;
-      if (unit !== "pcs" && (size?.unit !== unit || size.amount <= 0)) throw new Error(`Weektable kan het aantal verpakkingen voor ${product.title} niet berekenen. Kies een product met een passende verpakkingsgrootte of geef het gewenste aantal in stuks op.`);
-      const needed = size?.unit === unit && size.amount > 0 ? volume / size.amount : volume;
+      const needed = packageQuantity(ingredient, product);
+      if (needed == null) throw new Error(`Weektable kan het aantal verpakkingen voor ${product.title} niet berekenen. Kies een product met een passende verpakkingsgrootte of geef het gewenste aantal in stuks op.`);
       packages.set(product.sku, (packages.get(product.sku) ?? 0) + needed);
     }
     const lines = [...packages].map(([sku, quantity]) => ({ sku, quantity: Math.ceil(quantity - 1e-10) || 1 }));
@@ -63,7 +73,7 @@ export async function sendProductsToBasket(week: string, revision: number) {
       await callJumbo("jumbo_fill_basket", { lines }, AbortSignal.timeout(55000)),
     );
     notify("list_ready", week, "Je boodschappen staan klaar in het online winkelmandje van Jumbo. Controleer het mandje en rond je bestelling bij Jumbo af.");
-    return result;
+    return { ...result, basket: withBasketImages(result.basket, Object.values(state.jumboProducts ?? {})) };
   } catch (error) {
     if (!(error instanceof ConflictError)) notify("attention", week, "Het aanvullen van je online Jumbo-mandje is niet bevestigd. Bekijk je mandje voordat je het opnieuw aanvult.");
     throw error;

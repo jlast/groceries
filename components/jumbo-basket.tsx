@@ -1,6 +1,7 @@
 import { ExternalLink, LoaderCircle, RefreshCw, ShoppingBasket } from "lucide-react";
 import { euroAmountToCents, euroLabel, type JumboBasketData } from "@/lib/jumbo-basket";
 import { numberLabel } from "@/lib/locale";
+import { JumboProductPhoto } from "./jumbo-product-photo";
 
 export function JumboBasket({ basket, busy, error, refresh }: { basket: JumboBasketData | null; busy: boolean; error: string; refresh: () => void }) {
   const count = basket?.total_product_count ?? basket?.lines.reduce((total, line) => total + line.quantity, 0) ?? 0;
@@ -15,7 +16,11 @@ export function JumboBasket({ basket, busy, error, refresh }: { basket: JumboBas
         const discounted = line.promo_price != null && line.unit_price != null && line.promo_price < line.unit_price;
         return <li className="basket-line" key={`${line.id ?? line.sku ?? index}-${index}`}>
           <span className="basket-quantity" aria-label={`Aantal: ${numberLabel(line.quantity)}`}>{numberLabel(line.quantity)}×</span>
-          <div className="basket-product"><h3>{line.title || "Productgegevens niet beschikbaar"}</h3><p className="basket-unit-price">{discounted && <del aria-label="Normale prijs">{euroLabel(line.unit_price)}</del>}<span>{unit == null ? "Prijs niet beschikbaar" : `${euroLabel(unit)} per eenheid`}</span></p>{line.promotions.length > 0 && <div className="basket-promotions">{line.promotions.map((promotion, i) => <span className="pill green" key={`${promotion}-${i}`}>{promotion}</span>)}</div>}</div>
+          <div className="basket-product"><JumboProductPhoto image={line.image} /><div className="basket-product-copy">
+            <h3>{line.title || "Productgegevens niet beschikbaar"}</h3>
+            <p className="basket-unit-price">{discounted && <del aria-label="Normale prijs">{euroLabel(line.unit_price)}</del>}<span>{unit == null ? "Prijs niet beschikbaar" : `${euroLabel(unit)} per eenheid`}</span></p>
+            {line.promotions.length > 0 && <div className="basket-promotions">{line.promotions.map((promotion, i) => <span className="pill green" key={`${promotion}-${i}`}>{promotion}</span>)}</div>}
+          </div></div>
           <strong className="basket-line-total" aria-label={`Regeltotaal: ${euroLabel(line.line_total)}`}>{euroLabel(line.line_total)}</strong>
         </li>;
       })}</ul>

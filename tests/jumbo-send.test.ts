@@ -7,9 +7,11 @@ process.env.DATABASE_PATH = `./data/test-send-${randomUUID()}.sqlite`;
 process.env.JUMBO_MCP_TOKEN = "send-fixture";
 const { db, readState, updateState } = await import("../lib/db");
 const { prepareProductBatch, sendProductsToBasket } = await import("../lib/jumbo-send");
-const tomato = { sku: "tomato", title: "Jumbo Snoeptomaten", pack_size: "500 g", image: null, price: 199, promo_price: null, is_available: true };
+const { preselectRecipeProducts, productSuggestions } = await import("../lib/jumbo-suggestions");
+const tomato = { sku: "tomato", title: "Jumbo Snoeptomaten", pack_size: "500 g", image: "https://images.jumbo.com/tomato.png", price: 199, promo_price: null, is_available: true };
 const milk = { ...tomato, sku: "milk", title: "Jumbo Halfvolle Melk", pack_size: "1 l" };
-let writes = 0, onSearch: (() => void) | undefined;
+let writes = 0, onSearch: ((query: string) => void) | undefined;
+let tomatoAvailable = true;
 let sent: { sku: string; quantity: number }[] = [], rejectWrite = false;
 const server = createServer(async (req, res) => {
   if (req.method === "GET") { res.writeHead(405).end(); return; }
@@ -20,8 +22,8 @@ const server = createServer(async (req, res) => {
   if (body.method === "initialize") result = { protocolVersion: body.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "send-fixture", version: "1" } };
   else {
     const { name, arguments: args } = body.params; let data;
-    if (name === "jumbo_search_catalog") { onSearch?.(); data = { products: args.query.toLowerCase().includes("melk") ? [milk, { ...milk, sku: "full", title: "Jumbo Volle Melk" }] : [tomato] }; }
-    else if (name === "jumbo_get_products") data = { products: [milk, tomato].filter(product => args.skus.includes(product.sku)) };
+    if (name === "jumbo_search_catalog") { onSearch?.(args.query); data = { products: args.query.toLowerCase().includes("melk") ? [milk, { ...milk, sku: "full", title: "Jumbo Volle Melk" }] : [tomato] }; }
+    else if (name === "jumbo_get_products") data = { products: [milk, { ...tomato, is_available: tomatoAvailable }].filter(product => args.skus.includes(product.sku)) };
     else {
       assert.equal(name, "jumbo_fill_basket");
       writes++;
@@ -40,7 +42,8 @@ await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
 process.env.JUMBO_MCP_URL = `http://127.0.0.1:${(server.address() as { port: number }).port}/mcp`;
 beforeEach(() => {
   writes = 0; onSearch = undefined; sent = []; rejectWrite = false;
-  db().exec("DELETE FROM email_deliveries; DELETE FROM email_events;");
+  tomatoAvailable = true;
+  db().exec("DELETE FROM email_deliveries; DELETE FROM email_events; DELETE FROM jumbo_suggestions;");
   updateState(readState().revision, state => { state.meals = []; state.checked = {}; state.jumboProducts = {}; state.manualItems = [
     { id: "milk", name: "Melk", amount: 1000, unit: "ml", manual: true, completed: false, sources: [] },
     { id: "tomato", name: "Snoeptomaten", amount: 500, unit: "g", manual: true, completed: false, sources: [] },
@@ -59,6 +62,7 @@ test("the send uses pack quantities and the active basket tool", async () => {
   const result = await sendProductsToBasket("2026-12-10", readState().revision);
   assert.deepEqual(sent, [{ sku: "milk", quantity: 1 }, { sku: "tomato", quantity: 1 }]);
   assert.equal(result.added, 2);
+  assert.equal(result.basket.lines.find(line => line.sku === tomato.sku)?.image, tomato.image);
   assert.equal(db().prepare("SELECT count(*) AS n FROM email_events WHERE kind='list_ready'").get()?.n, 1);
 });
 test("an unconfirmed basket change does not send a success notification", async () => {
@@ -74,4 +78,35 @@ test("edits made during catalogue search reject the stale batch without overwrit
   onSearch = () => { if (!changed) { changed = true; updateState(readState().revision, state => { state.settings.name = "Gewijzigd"; }); } };
   await assert.rejects(prepareProductBatch("2026-12-10", before.revision, 0), /huishouden is gewijzigd/);
   assert.equal(readState().settings.name, "Gewijzigd"); assert.deepEqual(readState().jumboProducts, {}); assert.equal(writes, 0);
+});
+test("recipe preselection skips staples, reuses choices, and checks stock before sending", async () => {
+  const state = readState();
+  const recipe = { ...state.recipes[0], ingredients: [
+    { name: "Snoeptomaat", amount: 0.25, unit: "kg" as const },
+    { name: "Snoeptomaten", amount: 250, unit: "g" as const },
+    { name: "Melk", amount: 1, unit: "l" as const },
+    { name: "Zout", amount: 1, unit: "tsp" as const, inStock: true },
+  ] };
+  const queries: string[] = [];
+  onSearch = query => { queries.push(query); };
+  const matches = await preselectRecipeProducts(recipe, state.jumboProducts);
+  assert.deepEqual(queries.sort(), ["Melk", "Snoeptomaat"]);
+  assert.equal(matches[0].ingredient.amount, 0.5);
+  assert.equal(matches[0].selected?.sku, tomato.sku);
+  assert.equal(matches[1].selected, null);
+  assert.equal(productSuggestions()["snoeptomaat|g"].image, tomato.image);
+  assert.equal(readState().revision, state.revision);
+  assert.equal(writes, 0);
+
+  queries.length = 0;
+  await preselectRecipeProducts(recipe, state.jumboProducts);
+  assert.deepEqual(queries, []);
+  const prepared = await prepareProductBatch("2026-12-10", state.revision, 0);
+  assert.deepEqual(queries, ["Melk"]);
+  assert.equal(prepared.matches.find(match => match.selected)?.selected?.sku, tomato.sku);
+  tomatoAvailable = false;
+  const rechecked = await prepareProductBatch("2026-12-10", prepared.revision, 0);
+  assert.match(rechecked.matches.find(match => match.key === "snoeptomaat|g")?.reason ?? "", /niet beschikbaar/);
+  assert.equal(rechecked.matches.every(match => !match.selected), true);
+  assert.equal(writes, 0);
 });

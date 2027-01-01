@@ -16,3 +16,12 @@ test("an explicit pack size or unavailable item never becomes a false certain ma
   assert.equal(chooseProductMatch({ name: "Halfvolle melk 1.5 liter", amount: 4, unit: "pcs" }, [product("wrong", "Jumbo Halfvolle Melk", "1 l")]).selected, null);
   assert.equal(chooseProductMatch({ name: "Melk", amount: 1, unit: "pcs" }, [{ ...product("gone", "Melk", "1 l"), is_available: false }]).selected, null);
 });
+test("equivalent pack sizes can be preselected without suggesting packs in the wrong unit", () => {
+  const choice = chooseProductMatch({ name: "Rode ui", amount: 0.4, unit: "kg" }, [
+    { ...product("large", "Jumbo Rode Uien 1 kg", "1 kilogram"), price: 250 },
+    product("small", "Jumbo Rode Ui 500 g", "500 gram"),
+    product("pieces", "Jumbo Rode Ui", "1 stuk"),
+  ]);
+  assert.equal(choice.selected?.sku, "small");
+  assert.equal(chooseProductMatch({ name: "Rode ui", amount: 400, unit: "g" }, [product("pieces", "Jumbo Rode Ui", "1 stuk")]).selected, null);
+});

@@ -1,11 +1,12 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { Check, LoaderCircle, Search, ShoppingBasket } from "lucide-react";
+import { Check, LoaderCircle, Search } from "lucide-react";
 import type { Ingredient } from "@/lib/schema";
 import { jumboProductResultsSchema, type JumboProduct } from "@/lib/jumbo-products";
 import { euroLabel } from "@/lib/jumbo-basket";
 import { numberLabel, unitLabels } from "@/lib/locale";
 import { Modal } from "./forms";
+import { JumboProductPhoto } from "./jumbo-product-photo";
 
 export function JumboProductPicker({ item, selected, revision, select, close, initialProducts, explanation, allowClear = true }: {
   item: Ingredient; selected?: JumboProduct; revision: number;
@@ -46,7 +47,7 @@ export function JumboProductPicker({ item, selected, revision, select, close, in
     {loading ? <p className="product-picker-loading" role="status"><LoaderCircle size={17} className="spin" />Producten zoeken bij Jumbo…</p> : <div className="product-picker-results">
       {!products.length && !error && <p className="form-note">Geen producten gevonden. Probeer een andere zoekterm.</p>}
       {products.map(product => <button type="button" key={product.sku} className={`product-option ${selected?.sku === product.sku ? "selected" : ""}`} aria-label={`Kies ${product.title}`} disabled={saving || !product.is_available} onClick={() => void choose(product.sku)}>
-        <span className="product-option-icon"><ShoppingBasket size={20} /></span><span className="product-option-copy"><strong>{product.title}</strong>{product.pack_size && <small>{product.pack_size}</small>}<small>{!product.is_available ? "Niet beschikbaar" : selected?.sku === product.sku ? "Gekozen product" : "Beschikbaar bij Jumbo"}</small></span><span className="product-option-price">{product.promo_price != null && product.price != null && product.promo_price < product.price && <del>{euroLabel(product.price)}</del>}<strong>{euroLabel(product.promo_price ?? product.price)}</strong>{selected?.sku === product.sku && <Check size={15} />}</span>
+        <JumboProductPhoto image={product.image} /><span className="product-option-copy"><strong>{product.title}</strong>{product.pack_size && <small>{product.pack_size}</small>}<small>{!product.is_available ? "Niet beschikbaar" : selected?.sku === product.sku ? "Gekozen product" : "Beschikbaar bij Jumbo"}</small></span><span className="product-option-price">{product.promo_price != null && product.price != null && product.promo_price < product.price && <del>{euroLabel(product.price)}</del>}<strong>{euroLabel(product.promo_price ?? product.price)}</strong>{selected?.sku === product.sku && <Check size={15} />}</span>
       </button>)}
     </div>}
     {selected && allowClear && <button type="button" className="text-button product-picker-clear" disabled={saving} onClick={() => void choose(null)}>Productkeuze vergeten</button>}
