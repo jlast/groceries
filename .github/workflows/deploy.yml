@@ -75,13 +75,17 @@ jobs:
         run: python3 -m unittest discover -s deploy -p 'test_*.py' -v
       - name: Build the production image
         run: docker build --platform linux/amd64 -t "weektable-build:$GITHUB_SHA" .
-      - uses: actions/checkout@v4
+      - name: Fetch the pinned Jumbo MCP source
+        id: jumbo-source
+        continue-on-error: true
+        uses: actions/checkout@v4
         with:
           repository: Robert-SD/jumbo-mcp
           ref: 7913bad2725b35b4c427425cce630102bc4bcb64
           path: data/jumbo-build
           persist-credentials: false
       - name: Build the pinned Jumbo MCP image with saved-list tools
+        if: steps.jumbo-source.outcome == 'success'
         run: |
           docker build --platform linux/amd64 --file deploy/jumbo.Dockerfile \
             --build-context jumbo-source=./data/jumbo-build --tag "jumbo-build:$GITHUB_SHA" .
@@ -181,10 +185,18 @@ jobs:
           docker tag "weektable-build:$GITHUB_SHA" "$APP_IMAGE"
           docker push "$APP_IMAGE"
           echo "APP_IMAGE=$APP_IMAGE" >> "$GITHUB_ENV"
+      - name: Push the Jumbo MCP image
+        if: steps.jumbo-source.outcome == 'success'
+        run: |
           JUMBO_IMAGE="$JumboRepositoryUri:$GITHUB_SHA"
           docker tag "jumbo-build:$GITHUB_SHA" "$JUMBO_IMAGE"
           docker push "$JUMBO_IMAGE"
           echo "JUMBO_IMAGE=$JUMBO_IMAGE" >> "$GITHUB_ENV"
+      - name: Reuse the deployed Jumbo MCP image
+        if: steps.jumbo-source.outcome == 'failure'
+        run: |
+          echo "::warning::Jumbo MCP source could not be fetched. This release reuses the known-good Jumbo MCP image from the last successful deployment before the source became unavailable."
+          echo "JUMBO_IMAGE=$JumboRepositoryUri:3da5ce1b94a9aea9ef1a84642070166d28400736" >> "$GITHUB_ENV"
       - name: Deploy through AWS Systems Manager
         run: python3 deploy/run-deploy.py
       - name: Verify the public HTTPS endpoint
